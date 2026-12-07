@@ -1,62 +1,125 @@
 ---
 name: mecheda-sync
 description: >
-  EasyEDA Pro (.eprj3 / lceda-pro CLI) and build123d board-enclosure
-  electro-mechanical-thermal co-design skill. Use when extracting PCB features
-  from .eprj3, solving tolerance stackup / thermal constraints across
-  manufacturing processes, generating 3D-printable single-part STL shells and
-  assembly STEP files, verifying 0.00 mm^3 3D interference, or safely writing
-  constraints back to .eprj3 with native DRC verification.
+  Deterministic EasyEDA Pro (.eprj3 / lceda-pro CLI) and build123d (OpenCASCADE)
+  board-enclosure electro-mechanical-thermal co-design skill for orthogonal rigid
+  single-board PCBs. Covers feature extraction, datum-aware tolerance stackup and
+  thermal-network solving, process-specific CAD export (single-solid STL for 3D
+  printing; B-rep STEP for CNC/injection molding), exact B-rep 3D interference
+  verification, and transactional Level 1/2 .eprj3 writeback with DRC diffing.
 ---
 
-# MechEDA-Sync Skill（对齐嘉立创 `easyeda-*-skill` 四段式契约）
+# MechEDA-Sync Skill（v1.0 契约 · 对齐嘉立创 `easyeda-*-skill` 四段式规范）
 
-> **核心铁律（零幻觉）**：大模型只负责需求解析、调用确定性工具、对照 `rule_id` 解释结果与方案权衡。**严禁口算尺寸累加、平方根（RSS）、干涉体积或热阻数值。**
+> **零幻觉铁律**：大模型仅负责自然语言意图解析、调用确定性工具、依据 `rule_id` 解释结果与权衡多方案。**严禁模型心算尺寸累加、平方根（RSS）、三维干涉体积、热阻或公差边界。**  
+> **全链路标准单位**：`mm`、`deg`、`°C`、`W`、`K/W`、`A`（禁止 `mil` 与 `mm` 混用）。
 
-## 1. 输入（Inputs）
+---
 
-- **必选输入**：
-  - 嘉立创 EDA 专业版工程文件（`.eprj3`）
-  - 目标制造工艺档位（`3d_print_resin` | `3d_print_nylon` | `cnc_alu` | `injection_mold`，默认 `3d_print_resin`）
-- **可选输入**：
-  - 结构/热设计目标指令（如：标准防护 / 极限缩体 `-20%` / 功率散热耦合 / 车载法兰安装）
-  - 轻量覆盖配置 `case_override.yaml`（用于显式覆盖歧义连接器 `access_face`、忽略板内调试排针或切换定位基准模式）
-  - 显式降级/授权开关：`--envelope-box`（局部缺口板外接盒包络建模）、`--allow-ripup`（已布线板 Level 2 局部拆线授权）
+## 0. 适用边界与可量化拒绝判据（Scope & Non-Goals）
 
-## 2. EDA 与机电热协同操作（Operations）
+| 类别 | 明确边界与可执行判定条件 | 处理方式 |
+| :--- | :--- | :--- |
+| **完全支持域（默认）** | 单块刚性板（`board_count == 1` 且非 FPC）、外轮廓为正交矩形或圆角矩形（所有直线边与 X/Y 轴夹角偏差 `<= 1.0°`，无凹槽穿透侧壁）、外部接口位于正交六向（`north/+Y`、`south/-Y`、`east/+X`、`west/-X`、`top/+Z`、`bottom/-Z`）、上下两半对合壳（`upper_shell` + `lower_shell`） | 全链路确定性建模与完整验收 |
+| **包络降级域（显式开启）** | 刚性单板含局部小缺口或切角（凹面积占最小外接矩形面积 `<= 15%` 且斜边/凹边上无侧出连接器） | 须在 `extract` 阶段显式传 `--envelope-box`；强制采用最小正交外接盒 + 板内螺丝柱定位（禁用板边卡槽模式 C），结果状态标为 `passed_with_warnings` |
+| **显式拒绝域（Non-Goals）** | 任一条件命中即拒：① `board_count > 1` 或多板堆叠；② FPC/软硬结合板；③ 存在法向偏离正交轴 `> 1.0°` 的斜边/圆弧边侧出接口；④ 凹面积 `> 15%` 或未开 `--envelope-box` 的非正交凹多边形；⑤ 单壳/开放框架/多腔体/自由曲面外观；⑥ CNC CAM 刀路、注塑模流与顶出机构设计、三维 CFD 流体仿真 | 立即以 `ERR_UNSUPPORTED_BOARD_GEOMETRY`（退出码 `11`）阻断，严禁硬算导致 OpenCASCADE Offset 自交崩溃 |
 
-按确定性流水线顺序调用离线 CLI（或对应 MCP 工具）：
+---
 
-1. **特征提取**：`mecheda extract <project.eprj3> --out board_features.json`
-   - 调用 `lceda-pro` 无头会话读取板框、安装孔、多源 3D 包围盒（`step_bbox` / `property` / `transform_size_z` / `title_regex` / `estimated`）、连接器与布线状态。
-2. **约束求解**：`mecheda solve board_features.json --process <process> --out shell_spec.json`
-   - 加载 `docs/constraints_v1.json` 与 `docs/04_sw_preferences.md` 默认预设，计算分基准公差链（Worst-Case & RSS）、壁厚/止口/螺丝柱参数、热阻网络与 Pareto 方案。
-3. **参数化建模与导出**：`mecheda build-cad board_features.json shell_spec.json --out-dir <dir>`
-   - 由 `build123d`（OpenCASCADE）以 `pcb_bbox_center + pcb_bottom_face_z0` 坐标系生成壳体，分别导出单件 `upper_shell.stl`、`lower_shell.stl` 及装配体 `assembly_check.step`。
-4. **三维干涉与自洽校验**：`mecheda verify <dir>/assembly_check.step board_features.json shell_spec.json --out rule_check_report.json`
-   - 计算精确三维布尔干涉体积并核对 `E09` 三方自洽。
-5. **安全分层回写与原生 DRC**：`mecheda writeback <project.eprj3> shell_spec.json --level <1|2>`
-   - Level 1：板框、安装孔、限高区、GND 散热过孔（零 DRC 风险）；
-   - Level 2：仅未布线板直接移动器件，已布线板必须显式 `--allow-ripup` 才允许局部拆线平移；回写后强制执行 `format validate` 与 `pcb_Drc.checkDetailed()`。
+## 1. 输入契约（Inputs）
 
-## 3. 输出（Outputs）
+### 1.1 必选与可选参数
+- **必选**：
+  1. 嘉立创 EDA 专业版工程文件（`.eprj3`）
+  2. 目标制造工艺 `--process`：`3d_print_resin`（默认）| `3d_print_nylon` | `cnc_alu` | `injection_mold`
+- **可选**：
+  1. 量化设计目标预设 `--goal`（默认 `standard`）：
+     - `standard`：默认防护壁厚（树脂 `2.0 mm` / 尼龙 `1.8 mm` / 铝 `1.5 mm` / 注塑 `2.0 mm`）、标准间隙（`XY 0.45 mm`、`Z 0.90 mm`）、Worst-Case 开孔公差；
+     - `compact`：极限缩体目标——外壳外包络体积相对 `standard` 缩减 `>= 20%`（允许壁厚退让至工艺可退让下限、间隙收敛至 `XY 0.30 mm / Z 0.50 mm`、同时输出 Worst-Case 与 RSS 开孔参考），但**严禁突破 `A01/A02/C01/C04` 硬红线**，冲突时返回 `ERR_NO_FEASIBLE_SOLUTION`；
+     - `thermal_coupled`：激活热阻网络（`D01`–`D04`）与导热垫/散热格栅/GND 过孔耦合求解；
+     - `flange_mount`：在外壳外侧生成带安装孔的外延法兰耳并校验安装孔距与干涉。
+  2. 物理与歧义覆盖文件 `--override case_override.yaml`（严格白名单校验，遇到未知键立即报 `ERR_SCHEMA_VALIDATION_FAILED`，且全部覆盖项写入 `rule_check_report.json` 审计段）：
 
-- `board_features.json`（符合 `docs/schemas/board_features.schema.json`）
-- `shell_spec.json`（工艺参数、公差堆叠与开孔/紧固规格）
-- `rule_check_report.json`（按 `rule_id` 逐条输出 `pass | fail | undetermined | na` 与证据链）
-- `upper_shell.stl` & `lower_shell.stl`（嘉立创 3D 打印下单级单文件单模型）
-- `assembly_check.step`（可供 SolidWorks 第三方权威复核的居中对齐装配体）
+```yaml
+# case_override.yaml 最小合法契约（未知键一律拒绝）
+schema_version: "1.0"
+datum_mode: "screw_clearance_hole"     # screw_clearance_hole | locating_pin | board_edge_slot
+thermal:                               # 仅 thermal_coupled 或显式热校验时必填/覆盖默认
+  ambient_temp_c: 25.0                 # 默认 25.0 °C
+  max_junction_temp_c: 105.0           # 默认 105.0 °C
+  tim_conductivity_w_mk: 3.0           # 导热垫导热系数 (W/(m·K))
+  tim_free_thickness_mm: 1.5           # D03 分母自由厚度 t_free (> 0)
+  power_sources:                       # 覆盖或补充 .eprj3 中缺失的热源功耗
+    - designator: "U1"
+      power_w: 2.5
+      r_jc_k_w: 3.2
+connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
+  - designator: "H1"
+    action: "ignore"                   # cutout | ignore
+  - designator: "J2"
+    action: "cutout"
+    access_face: "east"                # north | south | east | west | top | bottom
+```
 
-## 4. 验收方法与异常拦截契约（Verification & Error Handling）
+### 1.2 多源 3D 高度解析优先级（`extract` 确定性规则）
+器件 `bbox_3d_mm` 严格按以下单一优先级择优，禁止不同机器随意漂移：
+`step_bbox`（1，最高权威） > `property`（2，器件属性显式高度） > `transform_size_z`（3） > `title_regex`（4） > `estimated`（5，兜底估算）。  
+只要任意参与关键净空校核的器件落入 `estimated`，必须写入 `WARN_HEIGHT_FALLBACK_ESTIMATED`，强制将该器件顶部净空抬升至 `C04 >= 0.80 mm`，并将关联紧耦合规则标为 `undetermined`（**最终报告不可标记为完全 `passed`**）。
 
-- **硬验收指标**：
-  1. `lceda-pro` 原生 DRC 错误数 `== 0`；
-  2. `build123d`（及可选 SolidWorks）三维布尔干涉体积 `== 0.00 mm³`；
-  3. 报告数值满足 `E09` 三方自洽，且 3D 打印导出满足 `A17` 单文件单实体规范。
-- **支持边界与标准异常码**（遇到以下场景必须按标准码拦截并反馈，严禁硬算崩溃）：
-  - `ERR_INVALID_OR_MISSING_OUTLINE`：缺失闭合板框或 `.eprj3` 结构校验失败；
-  - `ERR_UNSUPPORTED_BOARD_GEOMETRY`：FPC、多板、斜边侧出接口或严重凹多边形（可提示 `--envelope-box` 降级条件）；
-  - `ERR_ROUTED_BOARD_UNSAFE_MOVE`：已布线板未授权 `--allow-ripup` 时请求平移器件；
-  - `ERR_PROCESS_CONSTRAINT_BLOCKER`：触发 `blocker` 级工艺红线（如光敏树脂强制卡扣超 `A19`、壁厚跌破 `A01/A02`、多体合单 STL 违背 `A17`）；
-  - `ERR_LCEDA_CLI_UNAVAILABLE`：`lceda-pro` 未就绪或无头会话超时，引导运行 `lceda-pro doctor`；
-  - `WARN_HEIGHT_FALLBACK_ESTIMATED` / `WARN_AMBIGUOUS_CONNECTOR`：非阻断降级告警，强制保留安全净空或提示通过 `case_override.yaml` 确认。
+---
+
+## 2. 确定性流水线操作与参数归属（CLI ↔ MCP 映射）
+
+> **实现进度声明**：当前处于 P5.1 脚手架阶段，CLI 参数骨架与 8 类错误码已就绪；`extract / solve / build-cad / verify / writeback` 业务实现与 `shell_spec` / `rule_check_report` Schema 冻结在 **P6** 落地，MCP Server 封装在 **P7** 落地。
+
+| 阶段 | 离线确定性 CLI 命令（含开关归属） | 规划 MCP 工具名（P7） | 核心职责 |
+| :--- | :--- | :--- | :--- |
+| 1. 提取 | `mecheda extract <proj.eprj3> --out board_features.json [--envelope-box] [--override case_override.yaml] [--json]` | `mecheda_extract` | 调用 `lceda-pro` 提取板框/孔/多源 3D 框/连接器/布线状态；将 `geometry_mode`（`exact` 或 `envelope_box`）与输入 `.eprj3` SHA-256 写入 `board_features.json` |
+| 2. 求解 | `mecheda solve board_features.json --process <proc> [--goal <goal>] [--override case_override.yaml] --out shell_spec.json [--json]` | `mecheda_solve` | 加载 `docs/constraints_v1.json` 与 `docs/04_sw_preferences.md`，确定性计算分基准公差链（Worst-Case & RSS，`delta_float` 永不入根号）、热阻网络（含 `mm -> m` 换算）与工艺门禁 |
+| 3. 建模 | `mecheda build-cad board_features.json shell_spec.json --out-dir <dir> [--json]` | `mecheda_build_cad` | 以 `pcb_bbox_center + pcb_bottom_face_z0` 坐标系由 `build123d` 生成壳体并输出工艺匹配交付物与 `run_manifest.json`（含 SHA-256） |
+| 4. 校验 | `mecheda verify <dir>/run_manifest.json board_features.json shell_spec.json --out rule_check_report.json [--json]` | `mecheda_verify` | 校验产物 SHA-256 血缘一致，计算精确 B-rep 三维布尔干涉体积、STL 单实体水密检查（`A17`）与三方自洽校验（`E09`） |
+| 5. 回写 | `mecheda writeback <proj.eprj3> shell_spec.json --level <1\|2> [--allow-ripup] [--json]` | `mecheda_writeback` | 写前自动生成 `.eprj3.bak` 备份 → 原子写入 → 校验 `format validate` + `drc_before` vs `drc_after` 差分与变更对象清单；失败自动回滚 |
+| 0. 诊断 | `mecheda doctor [--json]` | `mecheda_doctor` | 检查 Python、build123d/OCP、`lceda-pro` 版本与就绪状态 |
+
+---
+
+## 3. 输出产物与工艺交付矩阵（Outputs）
+
+### 3.1 结构化 JSON 产物
+1. `board_features.json`：**已冻结** Draft 2020-12 Schema（`docs/schemas/board_features.schema.json`，`schema_version: "1.0.0"`）。
+2. `shell_spec.json`（Schema 将在 **P6** 冻结为 `docs/schemas/shell_spec.schema.json`）：包含工艺档位、定位基准、壁厚/止口/螺丝柱/开孔/热柱参数、Worst-Case & RSS 数值及 `source_board_sha256`。
+3. `rule_check_report.json`（Schema 将在 **P6** 冻结为 `docs/schemas/rule_check_report.schema.json`）：逐条 `rule_id` 输出 `verdict (pass | fail | undetermined | na)`、`measured`、`threshold`、`unit`、`gap`、`evidence`，以及顶层 `overall_status (passed | passed_with_warnings | failed)`、覆盖审计记录与工具版本快照。
+4. `run_manifest.json`：记录输入 `.eprj3`、各 JSON、STL 与 STEP 文件的 SHA-256、`constraints_v1.json` 版本、`build123d` / `OCP` / `lceda-pro` 版本及网格离散参数，保证全部产物同源可追溯。
+
+### 3.2 按工艺区分的 CAD 交付物（禁止不同工艺混用单一 STL）
+| 制造工艺 | 主制造交付物 | 装配与权威复核文件 | 工艺专属规则与限制 |
+| :--- | :--- | :--- | :--- |
+| `3d_print_resin` / `3d_print_nylon` | 单件 `upper_shell.stl` + `lower_shell.stl`（单文件单实体 `len(solids)==1`、水密流形；离散参数 `linear_deflection=0.02 mm`、`angular_deflection=0.1 rad`） | `assembly_check.step`（B-rep） | 激活 `A02`/`A17`/`C02`；树脂默认禁用卡扣（`A19`），改用自攻螺丝柱 |
+| `cnc_alu` | **B-rep `upper_shell.step` + `lower_shell.step`**（加工件以 B-rep STEP 交付，不以 STL 交付） | `assembly_check.step`（B-rep） | 激活 `A18` 内腔垂直角半径 `>= 1.0 mm`、机丝底孔切换；**不含 CAM 刀路与夹具设计** |
+| `injection_mold` | **B-rep `upper_shell.step` + `lower_shell.step`** | `assembly_check.step`（B-rep） | 激活 `A01`（壁厚 `1.2–3.5 mm`）、`A04/A05`（拔模角）、`A15`（倒扣）、`A20`（单一脱模方向）；**不含收缩率补偿、模流与顶出机构设计** |
+
+---
+
+## 4. 验收判据与机器可读失败契约（Verification & Error Contract）
+
+### 4.1 可独立复算的硬验收标准
+1. **三维零干涉判据**：在 `assembly_check.step` 的精确 OpenCASCADE B-rep 几何上执行两两布尔求交，要求 **`interference_volume_mm3 <= 1e-6`**（明确数学容差，非格式化显示四舍五入）。SolidWorks 第三方复核须使用 mm 单位导入同一 SHA-256 的 `assembly_check.step` 执行干涉检查。
+2. **单件 STL 校验（`A17`）**：仅适用于 3D 打印工艺，要求每个 `.stl` 对应单实体（`len(solids) == 1`）、闭合水密且与同批次 `run_manifest.json` 中 B-rep 体积偏差 `<= 0.5%`。
+3. **`E09` 三方自洽校验**：核对 ① `board_features.json`、② `shell_spec.json`、③ `assembly_check.step` 实际 B-rep 包围盒与关键间隙，三者对应几何尺寸偏差必须 `<= 1e-3 mm`（`abs_tol`）。
+4. **回写安全性证明（Level 1 / Level 2）**：回写必须保留 `.eprj3.bak` 备份、产出变更对象清单，并满足 `drc_after.errors == 0` 且 `drc_after.errors - drc_before.errors <= 0`（明确声明：DRC 差分零新增用于保证布局布线规则合规，不替代电路原理与功能测试）。
+5. **降级验收门禁**：若本次运行触发 `--envelope-box`、`WARN_HEIGHT_FALLBACK_ESTIMATED` 或未消歧的 `WARN_AMBIGUOUS_CONNECTOR`，即使几何布尔零干涉，顶层结论最高只能为 **`passed_with_warnings`**，不得冒充完整实测 `passed`。
+
+### 4.2 机器可读异常退出码与 JSON 错误格式（`src/errors.py`）
+任何阻断失败在 `--json` 模式下向 `stderr` 输出统一 JSON：
+`{"code": "<ERR_*>", "severity": "error", "message": "...", "details": {...}, "remediation": "...", "exit_code": <int>, "retryable": <bool>}`，且保证**非零退出时不留半截损坏产物**（写前暂存、成功原子落盘）。
+
+| 错误码 | 退出码 | 可重试 | 触发条件 |
+| :--- | :---: | :---: | :--- |
+| `ERR_INVALID_OR_MISSING_OUTLINE` | `10` | `false` | 缺失闭合板框（layer 11）或 `.eprj3` 结构损坏 |
+| `ERR_UNSUPPORTED_BOARD_GEOMETRY` | `11` | `false` | 命中第 0 节拒绝域（FPC、多板、斜边侧出接口、未开 `--envelope-box` 的凹板） |
+| `ERR_ROUTED_BOARD_UNSAFE_MOVE` | `12` | `false` | 已布线板请求无 `--allow-ripup` 的 Level 2 器件平移 |
+| `ERR_PROCESS_CONSTRAINT_BLOCKER` | `13` | `false` | 触发 `blocker` 级工艺红线（如树脂卡扣超 `A19`、壁厚跌破 `A01/A02`、多体合单 STL） |
+| `ERR_LCEDA_CLI_UNAVAILABLE` | `14` | `true` | `lceda-pro` 未就绪、无头会话超时或异常退出 |
+| `ERR_SCHEMA_VALIDATION_FAILED` | `15` | `false` | 输入 JSON/YAML 违反 Schema、版本不匹配或 `case_override.yaml` 含未知键 |
+| `ERR_NO_FEASIBLE_SOLUTION` | `16` | `false` | 目标预设与硬约束无可行解（如 `compact -20%` 与 `A02/C04` 冲突） |
+| `ERR_CAD_EXPORT_FAILED` | `17` | `true` | OpenCASCADE 建模自交、非流形检查失败或磁盘导出中断 |

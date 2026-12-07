@@ -138,3 +138,17 @@
 - **遗留问题 / 风险**：
   - 需确认本机 `git config user.name/email` 并补齐首笔 `git commit`（P6 开始前顺手提交即可）。
 - **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`**（或 `Orchestrator Neon High`）引用 `@AGENTS.md`、`@docs/02_handoff_board.md`、`@docs/01_interfaces_and_rules.md`、`@docs/03_eprj3_probe_notes.md` 与 `@docs/04_sw_preferences.md` 开始 **P6（先确认完成首笔 `git commit`，再实现 `src/solver` 核心公式 + 黄金单测 `WC=0.925, RSS=0.770, y_allow=0.335`，并打通首个真实 `.eprj3` 垂直切片）**。
+
+### [2026-12-07 18:54] P5.1 红队评审契约加固（`SKILL.md` / `README.md` / `errors.py`）
+- **使用模型**：Gemini 4 Neon (Medium)
+- **修改文件**：`SKILL.md`、`README.md`、`src/errors.py`、`tests/test_errors.py`、`docs/02_handoff_board.md`
+- **完成内容**：
+  - 吸收外部红队评审对 `README.md` + `SKILL.md` 的 22 条指正，一次性补齐自包含契约：
+    1. 明确 `v1.0` 适用边界与可量化拒绝阈值（正交夹角 `<= 1.0°`、凹面积 `<= 15%` 降级边界等）；
+    2. 区分工艺交付物（3D 打印交付单件水密 STL + STEP；CNC/注塑交付 B-rep `upper/lower_shell.step` + `assembly_check.step`，明确不含 CAM/模流）；
+    3. 固化 `case_override.yaml` 最小合法契约、未知键拦截、3D 高度优先级链、CLI 开关归属与规划 MCP 1:1 工具映射；
+    4. 明确 `interference_volume_mm3 <= 1e-6` 数学判据、`E09` 三方自洽容差 `1e-3 mm`、`run_manifest.json` SHA-256 血缘追溯、回写 `.eprj3.bak` 备份与 `drc_before/after` 差分、以及降级运行最高 `passed_with_warnings` 门禁；
+    5. 在 `src/errors.py` 新增 3 个通用基础设施错误码（`ERR_SCHEMA_VALIDATION_FAILED`、`ERR_NO_FEASIBLE_SOLUTION`、`ERR_CAD_EXPORT_FAILED`）及 `retryable` 字段（共 8 类 `ERR_*` + 2 类 `WARN_*`），`pytest` **10/10 通过**。
+- **遗留问题 / 风险**：
+  - `shell_spec.schema.json`、`rule_check_report.schema.json`、完整三案例与异常拦截实测报告按计划在 P6–P7 随业务代码同步落盘。
+- **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`** 或 **`Orchestrator (Neon High)`** 引用 `@AGENTS.md`、`@docs/02_handoff_board.md`、`@docs/01_interfaces_and_rules.md`、`@docs/03_eprj3_probe_notes.md` 与 `@docs/04_sw_preferences.md` 立即推进 **P6（`src/solver` 核心公式 + 黄金单测 + 首个真实 `.eprj3` 端到端垂直切片 + Schema 冻结）**。

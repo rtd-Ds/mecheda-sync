@@ -25,11 +25,15 @@ def test_error_catalog_covers_all_codes() -> None:
         "ERR_ROUTED_BOARD_UNSAFE_MOVE",
         "ERR_PROCESS_CONSTRAINT_BLOCKER",
         "ERR_LCEDA_CLI_UNAVAILABLE",
+        "ERR_SCHEMA_VALIDATION_FAILED",
+        "ERR_NO_FEASIBLE_SOLUTION",
+        "ERR_CAD_EXPORT_FAILED",
     }
     assert {code.value for code in ErrorCode} == expected
     assert set(ERROR_CATALOG.keys()) == set(ErrorCode)
     exit_codes = [meta["exit_code"] for meta in ERROR_CATALOG.values()]
     assert len(exit_codes) == len(set(exit_codes))
+    assert all(isinstance(meta["retryable"], bool) for meta in ERROR_CATALOG.values())
 
 
 def test_warning_catalog_covers_all_codes() -> None:
@@ -51,8 +55,22 @@ def test_mecheda_error_serialization() -> None:
     assert data["code"] == "ERR_ROUTED_BOARD_UNSAFE_MOVE"
     assert data["severity"] == "error"
     assert data["exit_code"] == 12
+    assert data["retryable"] is False
     assert data["details"]["designator"] == "J1"
     assert "--allow-ripup" in data["remediation"]
+
+
+def test_infrastructure_error_serialization() -> None:
+    err = MechEDAError(
+        ErrorCode.ERR_NO_FEASIBLE_SOLUTION,
+        "Compact -20% conflicts with A02 min wall thickness.",
+        details={"conflicting_rule_ids": ["A02", "C04"]},
+    )
+    data = err.to_dict()
+    assert data["code"] == "ERR_NO_FEASIBLE_SOLUTION"
+    assert data["exit_code"] == 16
+    assert data["retryable"] is False
+    assert data["details"]["conflicting_rule_ids"] == ["A02", "C04"]
 
 
 def test_diagnostic_warning_serialization() -> None:
