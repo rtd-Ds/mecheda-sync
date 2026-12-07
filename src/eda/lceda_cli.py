@@ -1,7 +1,7 @@
 """Wrapper for JLCEDA Pro (`lceda-pro`) CLI operations.
 
 Follows P1 probe findings in docs/03_eprj3_probe_notes.md:
-- Subprocess capture_output=True reads stdout reliably on Windows.
+- All CLI subcommands emit `{"ok": bool, "value": ..., "logs": [...], "durationMs": ...}` JSON envelopes.
 - Headless sessions require polling getReadyState -> getAllPcbsInfo -> openDocument -> waitForDocumentReady.
 - Always closes headless sessions via `session close --session <id> --destroy`.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,28 @@ def find_lceda_executable() -> str | None:
         return exe
     fallback = Path(r"D:\lceda-pro\lceda-pro\lceda-pro.exe")
     return str(fallback) if fallback.exists() else None
+
+
+def _parse_cli_envelope(stdout: str) -> dict[str, Any] | None:
+    text = stdout.strip()
+    if not text:
+        return None
+    try:
+        obj = json.loads(text)
+        if isinstance(obj, dict) and "ok" in obj:
+            return obj
+    except json.JSONDecodeError:
+        pass
+    for line in reversed(text.splitlines()):
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                obj = json.loads(s)
+                if isinstance(obj, dict) and "ok" in obj:
+                    return obj
+            except json.JSONDecodeError:
+                continue
+    return None
 
 
 def _run_lceda(args: list[str], *, timeout_s: float = 45.0) -> subprocess.CompletedProcess[str]:
@@ -58,59 +81,58 @@ def _run_lceda(args: list[str], *, timeout_s: float = 45.0) -> subprocess.Comple
     if proc.returncode != 0 and not proc.stdout.strip() and not proc.stderr.strip():
         raise MechEDAError(
             ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
-            "lceda-pro exited silently with non-zero code (likely restricted sandbox or GUI bridge unavailable).",
+            "lceda-pro exited silently with non-zero code (restricted sandbox or GUI bridge unavailable).",
             details={"returncode": proc.returncode, "args": args},
         )
     return proc
 
 
 def check_lceda_doctor() -> dict[str, Any]:
-    """Run `lceda-pro doctor` and parse version/readiness."""
+    """Run `lceda-pro doctor` and parse JSON envelope."""
     proc = _run_lceda(["doctor"], timeout_s=20.0)
     out = (proc.stdout + "\n" + proc.stderr).strip()
-    if proc.returncode != 0:
+    env = _parse_cli_envelope(proc.stdout)
+    if proc.returncode != 0 or (env is not None and not env.get("ok")):
         raise MechEDAError(
             ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
             f"lceda-pro doctor failed (rc={proc.returncode}): {out[:300]}",
             details={"returncode": proc.returncode, "output": out[:500]},
         )
-    version = None
-    for line in out.splitlines():
-        if "version" in line.lower() and not version:
-            version = line.strip()
+    val = env.get("value", {}) if env else {}
     return {
         "available": True,
         "executable": find_lceda_executable(),
-        "version_line": version or "detected",
-        "raw_output": out,
+        "endpoint": val.get("endpoint") if isinstance(val, dict) else None,
+        "connected": val.get("connected") if isinstance(val, dict) else None,
+        "bridge_version": val.get("bridgeVersion") if isinstance(val, dict) else None,
     }
 
 
 def format_validate_file(file_path: Path, *, lenient: bool = True) -> dict[str, Any]:
-    """Run `lceda-pro format validate --file <path> [--lenient]` and parse JSON summary."""
+    """Run `lceda-pro format validate --file <path> [--lenient]` and unwrap JSON summary."""
     args = ["format", "validate", "--file", str(file_path)]
     if lenient:
         args.append("--lenient")
     proc = _run_lceda(args, timeout_s=30.0)
     out = (proc.stdout + "\n" + proc.stderr).strip()
-    errors = 0
-    warnings = 0
-    passed = proc.returncode == 0
-    try:
-        parsed = json.loads(proc.stdout.strip())
-        val = parsed.get("value", {}) if isinstance(parsed, dict) else {}
-        summary = val.get("summary", {}) if isinstance(val, dict) else {}
-        errors = int(summary.get("error", 0))
-        warnings = int(summary.get("warning", 0))
-        passed = bool(val.get("ok", False)) and errors == 0
-    except (json.JSONDecodeError, TypeError, ValueError):
-        pass
+    env = _parse_cli_envelope(proc.stdout)
+    if env is None:
+        raise MechEDAError(
+            ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
+            f"lceda-pro format validate did not return a JSON envelope (rc={proc.returncode}).",
+            details={"returncode": proc.returncode, "output": out[:300]},
+        )
+    val = env.get("value", {}) if isinstance(env.get("value"), dict) else {}
+    summary = val.get("summary", {}) if isinstance(val.get("summary"), dict) else {}
+    errors = int(summary.get("error", 0))
+    warnings = int(summary.get("warning", 0))
+    passed = bool(env.get("ok")) and bool(val.get("ok")) and errors == 0
     return {
         "returncode": proc.returncode,
         "passed": passed,
         "error_count": errors,
         "warning_count": warnings,
-        "raw_output": out,
+        "by_code": summary.get("byCode", {}),
     }
 
 
@@ -121,55 +143,44 @@ def run_headless_drc(project_path: Path, *, timeout_s: float = 90.0) -> dict[str
         timeout_s=45.0,
     )
     out = (open_proc.stdout + "\n" + open_proc.stderr).strip()
-    if open_proc.returncode != 0:
+    env = _parse_cli_envelope(open_proc.stdout)
+    if open_proc.returncode != 0 or not env or not env.get("ok"):
         raise MechEDAError(
             ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
             f"lceda-pro open failed (rc={open_proc.returncode}): {out[:300]}",
             details={"output": out[:500]},
         )
 
-    session_id = None
-    for line in out.splitlines():
-        if "session" in line.lower():
-            # Try JSON or key=value extraction
-            try:
-                parsed = json.loads(line)
-                if isinstance(parsed, dict) and parsed.get("session"):
-                    session_id = str(parsed["session"])
-                    break
-            except json.JSONDecodeError:
-                pass
-            for token in line.replace(":", " ").replace('"', " ").split():
-                if len(token) >= 8 and token.isalnum() and token.lower() != "session":
-                    session_id = token
-
-    if not session_id:
-        # Try parsing whole stdout as JSON
-        try:
-            parsed = json.loads(open_proc.stdout)
-            if isinstance(parsed, dict):
-                session_id = str(parsed.get("sessionId") or parsed.get("session") or "")
-        except json.JSONDecodeError:
-            pass
+    val = env.get("value")
+    session_id: str | None = None
+    if isinstance(val, (str, int)):
+        session_id = str(val)
+    elif isinstance(val, dict):
+        sid = val.get("sessionId") or val.get("session") or val.get("id")
+        if sid is not None:
+            session_id = str(sid)
 
     if not session_id:
         raise MechEDAError(
             ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
-            f"Could not determine headless session ID from lceda-pro open output: {out[:300]}",
-            details={"output": out[:500]},
+            f"Could not extract session ID from lceda-pro open envelope: {env}",
         )
 
-    js_code = r"""
-async function main() {
-  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-  for (let i = 0; i < 40; i++) {
-    const st = await eda.dmt_Project.getReadyState();
+    js_code = """
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+let lastState = 'unknown';
+for (let i = 0; i < 24; i++) {
+  lastState = await eda.dmt_Project.getReadyState();
+  if (lastState === 'ready') {
     const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
-    if (st === 'ready' && Array.isArray(pcbs) && pcbs.length > 0) {
+    if (Array.isArray(pcbs) && pcbs.length > 0) {
       const pcb = pcbs[0];
       const tabId = await eda.dmt_EditorControl.openDocument(pcb.uuid);
-      await eda.dmt_EditorControl.waitForDocumentReady(tabId);
-      await sleep(500);
+      const docReady = await eda.dmt_EditorControl.waitForDocumentReady(tabId, 15000);
+      if (!docReady) {
+        throw new Error('PCB document tab failed to reach ready state within 15s');
+      }
+      await sleep(300);
       const drc = await eda.pcb_Drc.checkDetailed({ includeGroups: true });
       const violations = Array.isArray(drc?.violations) ? drc.violations : [];
       return {
@@ -179,51 +190,48 @@ async function main() {
         groups: drc?.groups || null
       };
     }
-    await sleep(500);
   }
-  throw new Error('Timed out waiting for project ready / PCB list');
+  await sleep(500);
 }
-return await main();
+throw new Error(`Project did not reach ready state within 12s (lastState=${lastState}; check login or OFFLINE mode)`);
 """
+    code_file: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+            tf.write(js_code)
+            code_file = Path(tf.name)
+
         inv = _run_lceda(
             [
                 "invoke",
                 "--session",
                 session_id,
-                "--code",
-                js_code,
+                "--code-file",
+                str(code_file),
                 "--timeout",
                 str(int(timeout_s * 1000)),
             ],
             timeout_s=timeout_s + 10.0,
         )
-        inv_out = inv.stdout.strip()
-        if inv.returncode != 0:
+        inv_env = _parse_cli_envelope(inv.stdout)
+        if inv.returncode != 0 or not inv_env or not inv_env.get("ok"):
             raise MechEDAError(
                 ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
                 f"lceda-pro invoke DRC failed (rc={inv.returncode}): {(inv.stdout + inv.stderr)[:300]}",
             )
-        try:
-            data = json.loads(inv_out)
-        except json.JSONDecodeError:
-            # Extract last JSON line if prefixed by logs
-            data = None
-            for line in reversed(inv_out.splitlines()):
-                line = line.strip()
-                if line.startswith("{") and line.endswith("}"):
-                    try:
-                        data = json.loads(line)
-                        break
-                    except json.JSONDecodeError:
-                        continue
-            if data is None:
-                raise MechEDAError(
-                    ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
-                    f"Unparseable DRC invoke output: {inv_out[:300]}",
-                )
-        return data if isinstance(data, dict) else {"raw": data}
+        result = inv_env.get("value")
+        if not isinstance(result, dict) or "violation_count" not in result:
+            raise MechEDAError(
+                ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
+                f"Unexpected DRC payload from lceda-pro invoke: {inv_env}",
+            )
+        return result
     finally:
+        if code_file and code_file.exists():
+            try:
+                code_file.unlink()
+            except OSError:
+                pass
         try:
             _run_lceda(
                 ["session", "close", "--session", session_id, "--destroy"],

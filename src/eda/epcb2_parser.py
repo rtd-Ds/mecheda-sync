@@ -21,17 +21,40 @@ from mecheda.solver.rules import sha256_file, validate_against_schema, validate_
 
 MIL_TO_MM = 0.0254
 
+# Word-boundary-safe external connector keywords (excludes diode SMA packages via designator filter)
 CONNECTOR_NAME_RE = re.compile(
-    r"(USB|TYPE[-_]?C|RJ45|CAN|DB9|XT30|XT60|DC[-_]?JACK|BARREL|TERM|SMA|SD|TF|"
-    r"SW|KEY|BTN|LED|CONN|HDR|HEADER|XH|GH|VH|JST|KF|MOLEX|PH2\.0|PINHEADER)",
+    r"(?:^|[^A-Z0-9])(USB|TYPE[-_]?C|RJ45|CAN|DB9|XT30|XT60|DC[-_]?JACK|BARREL|"
+    r"TERM|TERMINAL|SD[-_]?CARD|TF[-_]?CARD|CONN|HDR|HEADER|XH|GH|VH|JST|KF|MOLEX|PH2\.0|PINHEADER)(?:[^A-Z0-9]|$)",
     re.IGNORECASE,
 )
-CONNECTOR_DES_RE = re.compile(r"^(J|CN|P|USB|CON|SW|KEY|BTN|LED)\d+", re.IGNORECASE)
+CONNECTOR_DES_RE = re.compile(r"^(J|JP|CN|P|USB|CON|XT|CAN)\d+$", re.IGNORECASE)
+UI_DES_RE = re.compile(r"^(SW|KEY|BTN|LED)\d+$", re.IGNORECASE)
+NON_CONNECTOR_DES_RE = re.compile(r"^(R|C|L|D|ZD|TVS|Q|U|IC|FB|F|TP|Y|X|BZ|M|H|FID)\d+$", re.IGNORECASE)
+
 TITLE_HEIGHT_RE = re.compile(r"[-_]H(\d+(?:\.\d+)?)", re.IGNORECASE)
 PROP_MM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(mm)?", re.IGNORECASE)
 
 EDGE_PROXIMITY_MM = 3.0
 AMBIGUITY_TIE_MM = 0.5
+
+
+def _unpack_json_ref(val: Any) -> tuple[str | None, str | None]:
+    """Unpack EasyEDA Pro stringified JSON reference `'{"name":"...","uuid":"..."}'` or plain string."""
+    if val is None:
+        return None, None
+    s = str(val).strip()
+    if not s:
+        return None, None
+    if s.startswith("{") and s.endswith("}"):
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                name = str(obj.get("name") or "").strip() or None
+                uuid = str(obj.get("uuid") or "").strip() or None
+                return name, uuid
+        except json.JSONDecodeError:
+            pass
+    return s, s
 
 
 def resolve_epcb2_path(project_path: Path) -> tuple[dict[str, Any], Path]:
@@ -80,10 +103,7 @@ def parse_epcb2_documents(epcb2_path: Path) -> dict[str, Any]:
         if not line or "||" not in line:
             continue
         outer_str, rest = line.split("||", 1)
-        if rest.endswith("|"):
-            inner_str = rest[:-1]
-        else:
-            inner_str = rest
+        inner_str = rest[:-1] if rest.endswith("|") else rest
         try:
             outer = json.loads(outer_str)
         except json.JSONDecodeError:
@@ -95,7 +115,7 @@ def parse_epcb2_documents(epcb2_path: Path) -> dict[str, Any]:
         if ticket > max_ticket:
             max_ticket = ticket
 
-        if inner_str == '""' or inner_str == "":
+        if inner_str in ('""', ""):
             inner = None
         else:
             try:
@@ -141,12 +161,27 @@ def parse_epcb2_documents(epcb2_path: Path) -> dict[str, Any]:
 
 
 def _extract_points_from_path(path: Any) -> list[list[float]]:
-    """Extract [x_mm, y_mm] vertices from EasyEDA Pro POLY/REGION path array (in mil)."""
-    if not isinstance(path, list):
+    """Extract [x_mm, y_mm] vertices from EasyEDA Pro POLY/FILL/REGION path array (in mil)."""
+    if not isinstance(path, list) or not path:
         return []
+    tokens = path[0] if isinstance(path[0], list) else path
+    if not tokens:
+        return []
+
+    # Handle ['CIRCLE', cx_mil, cy_mil, r_mil]
+    if isinstance(tokens[0], str) and tokens[0].upper() == "CIRCLE" and len(tokens) >= 4:
+        try:
+            cx = float(tokens[1]) * MIL_TO_MM
+            cy = float(tokens[2]) * MIL_TO_MM
+            r = abs(float(tokens[3])) * MIL_TO_MM
+            return [
+                [cx + r * math.cos(2.0 * math.pi * k / 16), cy + r * math.sin(2.0 * math.pi * k / 16)]
+                for k in range(16)
+            ]
+        except (ValueError, TypeError):
+            return []
+
     pts: list[list[float]] = []
-    # Path can be nested list [[x, y, "L", ...]] or flat [x, y, "L", x2, y2, ...]
-    tokens = path[0] if (path and isinstance(path[0], list)) else path
     i = 0
     n = len(tokens)
     while i < n:
@@ -155,7 +190,6 @@ def _extract_points_from_path(path: Any) -> list[list[float]]:
             cmd = tok.upper()
             i += 1
             if cmd == "ARC" and i + 2 < n:
-                # ARC [angle, x, y] or similar - take endpoint
                 if isinstance(tokens[i + 1], (int, float)) and isinstance(tokens[i + 2], (int, float)):
                     pts.append([float(tokens[i + 1]) * MIL_TO_MM, float(tokens[i + 2]) * MIL_TO_MM])
                 i += 3
@@ -166,7 +200,6 @@ def _extract_points_from_path(path: Any) -> list[list[float]]:
         else:
             i += 1
 
-    # Remove consecutive duplicates
     dedup: list[list[float]] = []
     for p in pts:
         if not dedup or (abs(p[0] - dedup[-1][0]) > 1e-6 or abs(p[1] - dedup[-1][1]) > 1e-6):
@@ -199,7 +232,6 @@ def _check_outline_geometry(
     bbox_area = (maxx - minx) * (maxy - miny)
     concave_ratio = max(0.0, (bbox_area - poly.area) / bbox_area) if bbox_area > 0 else 1.0
 
-    # Check if all long edges (>= 1.0 mm) are within 1.0 deg of orthogonal X/Y axes
     non_ortho_edges = 0
     coords = list(outline_pts) + [outline_pts[0]]
     for a, b in zip(coords, coords[1:]):
@@ -269,15 +301,15 @@ def _infer_connector_type(text: str) -> str:
         return "can_db9"
     if "CAN" in t or "GH" in t or "XH" in t:
         return "can_xh_gh"
-    if "SMA" in t:
+    if "SMA" in t and "RF" in t:
         return "sma_rf"
     if "SD" in t or "TF" in t:
         return "sd_slot"
     if "DC" in t or "BARREL" in t:
         return "dc_barrel"
-    if "TERM" in t or "KF" in t or "VH" in t:
+    if "TERM" in t or "KF" in t or "VH" in t or "5.08" in t or "3.81" in t:
         return "terminal_block"
-    if "HDR" in t or "HEADER" in t or "PIN" in t:
+    if "HDR" in t or "HEADER" in t or "PIN" in t or "2.54" in t:
         return "pin_header"
     return "other"
 
@@ -300,27 +332,26 @@ def _resolve_height_mm(attrs: dict[str, Any], name: str, footprint: str) -> tupl
             try:
                 sz = float(parts[2])
                 if sz > 0.0:
-                    # Transform sizeZ in EasyEDA is in mil if > 50 else mm
                     h = sz * MIL_TO_MM if sz > 50.0 else sz
                     if 0.0 < h <= 100.0:
                         return h, "transform_size_z"
             except ValueError:
                 pass
 
-    title = str(attrs.get("3D Model Title") or footprint or name or "")
-    m = TITLE_HEIGHT_RE.search(title)
-    if m:
-        h = float(m.group(1))
-        if 0.0 < h <= 100.0:
-            return h, "title_regex"
+    for candidate in (attrs.get("3D Model Title"), footprint, name):
+        if candidate:
+            m = TITLE_HEIGHT_RE.search(str(candidate))
+            if m:
+                h = float(m.group(1))
+                if 0.0 < h <= 100.0:
+                    return h, "title_regex"
 
-    # Estimated fallback by package family
     upper = f"{name} {footprint}".upper()
     if any(k in upper for k in ("0402", "0603", "0805", "1206")):
         return 1.2, "estimated"
-    if any(k in upper for k in ("LQFP", "QFN", "SOIC", "SOT", "TSSOP")):
+    if any(k in upper for k in ("LQFP", "QFN", "SOIC", "SOT", "TSSOP", "PDFN")):
         return 2.0, "estimated"
-    if any(k in upper for k in ("CAP-TH", "ELEC", "IND", "COIL")):
+    if any(k in upper for k in ("CAP-TH", "ELEC", "IND", "COIL", "5.08")):
         return 10.0, "estimated"
     if any(k in upper for k in ("USB", "TYPE-C", "RJ45", "XH", "HDR", "HEADER", "TERM", "XT")):
         return 6.0, "estimated"
@@ -328,34 +359,93 @@ def _resolve_height_mm(attrs: dict[str, Any], name: str, footprint: str) -> tupl
 
 
 def _footprint_local_bbox_mm(fp_recs: dict[tuple[str, str], dict[str, Any]] | None) -> tuple[float, float, float, float]:
-    """Estimate 2D local bbox (xmin, ymin, xmax, ymax) in mm from footprint pads/lines."""
+    """Compute exact 2D local bbox (xmin, ymin, xmax, ymax) in mm from EasyEDA Pro FOOTPRINT primitives."""
     if not fp_recs:
-        return (-2.0, -2.0, 2.0, 2.0)
+        return (-1.0, -1.0, 1.0, 1.0)
+
     xs: list[float] = []
     ys: list[float] = []
+
     for (rtype, _), rec in fp_recs.items():
         if rtype == "PAD":
-            x = float(rec.get("x", 0.0)) * MIL_TO_MM
-            y = float(rec.get("y", 0.0)) * MIL_TO_MM
-            pad = rec.get("pad")
-            half = 0.6
-            if isinstance(pad, list) and len(pad) >= 3:
+            # Support both real .epcb2 centerX/centerY/defaultPad and synthetic x/y/pad
+            cx = float(rec.get("centerX", rec.get("x", 0.0))) * MIL_TO_MM
+            cy = float(rec.get("centerY", rec.get("y", 0.0))) * MIL_TO_MM
+            w_mm, h_mm = 1.0, 1.0
+            def_pad = rec.get("defaultPad")
+            if isinstance(def_pad, dict):
+                w_mm = max(0.2, float(def_pad.get("width", 40.0)) * MIL_TO_MM)
+                h_mm = max(0.2, float(def_pad.get("height", 40.0)) * MIL_TO_MM)
+            elif isinstance(rec.get("pad"), list) and len(rec["pad"]) >= 3:
                 try:
-                    w = float(pad[1]) * MIL_TO_MM
-                    h = float(pad[2]) * MIL_TO_MM
-                    half = max(w, h) / 2.0
+                    w_mm = float(rec["pad"][1]) * MIL_TO_MM
+                    h_mm = float(rec["pad"][2]) * MIL_TO_MM
                 except (ValueError, TypeError):
                     pass
-            xs.extend([x - half, x + half])
-            ys.extend([y - half, y + half])
+            ang = math.radians(float(rec.get("padAngle", 0.0)) + float(rec.get("relativeAngle", 0.0)))
+            hw, hh = w_mm / 2.0, h_mm / 2.0
+            dx = abs(hw * math.cos(ang)) + abs(hh * math.sin(ang))
+            dy = abs(hw * math.sin(ang)) + abs(hh * math.cos(ang))
+            xs.extend([cx - dx, cx + dx])
+            ys.extend([cy - dy, cy + dy])
+        elif rtype == "POLY" and int(rec.get("layerId", 0)) in {3, 4, 13, 14, 48, 49, 50}:
+            # Silkscreen / courtyard / component body outline layers
+            pts = _extract_points_from_path(rec.get("path"))
+            for px, py in pts:
+                xs.append(px)
+                ys.append(py)
         elif rtype == "LINE":
             for kx, ky in (("startX", "startY"), ("endX", "endY")):
                 if kx in rec and ky in rec:
                     xs.append(float(rec[kx]) * MIL_TO_MM)
                     ys.append(float(rec[ky]) * MIL_TO_MM)
+
     if not xs or not ys:
-        return (-2.0, -2.0, 2.0, 2.0)
+        return (-1.0, -1.0, 1.0, 1.0)
     return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _extract_stackup(pcb: dict[tuple[str, str], dict[str, Any]]) -> tuple[float, str, int, dict[str, float] | None]:
+    """Extract physical board thickness, layer count, and copper oz from LAYER_PHYS or D3_ATTRIBUTE."""
+    layer_phys = [(rid, rec) for (rt, rid), rec in pcb.items() if rt == "LAYER_PHYS"]
+    if layer_phys:
+        total_mil = 0.0
+        copper_layers: dict[int, float] = {}
+        for rid, rec in layer_phys:
+            t = float(rec.get("thickness") or 0.0)
+            total_mil += max(0.0, t)
+            try:
+                parsed_id = json.loads(rid)
+                if isinstance(parsed_id, list) and len(parsed_id) >= 2:
+                    lid = int(parsed_id[1])
+                    # Copper layers in EasyEDA Pro: 1=Top, 2=Bottom, 15..46=Inner
+                    if lid in {1, 2} or (15 <= lid <= 46):
+                        copper_layers[lid] = t
+            except (json.JSONDecodeError, ValueError, TypeError):
+                pass
+        total_mm = total_mil * MIL_TO_MM
+        if 0.2 <= total_mm <= 10.0:
+            layer_cnt = max(1, len(copper_layers)) if copper_layers else 2
+            outer_mil = max(copper_layers.get(1, 1.378), copper_layers.get(2, 1.378))
+            inner_vals = [v for k, v in copper_layers.items() if k not in {1, 2}]
+            inner_mil = max(inner_vals) if inner_vals else 0.0
+            # 1 oz copper ~= 1.378 mil (35 um)
+            copper_oz = {
+                "outer": round(max(0.5, outer_mil / 1.378), 2),
+                "inner": round(inner_mil / 1.378, 2),
+            }
+            return round(total_mm, 4), "pcb_stackup_api", layer_cnt, copper_oz
+
+    for (rtype, _), rec in pcb.items():
+        if rtype == "D3_ATTRIBUTE" and rec.get("substrateHeight"):
+            try:
+                val = float(rec["substrateHeight"])
+                if 0.2 <= val <= 10.0:
+                    return round(val, 4), "d3_substrate_height", 2, None
+            except (ValueError, TypeError):
+                pass
+
+    return 1.6, "default_1_6mm", 2, None
 
 
 def extract_board_features(
@@ -379,14 +469,7 @@ def extract_board_features(
     outline_pts_raw: list[list[float]] = []
     best_area = 0.0
     for (rtype, _), rec in pcb.items():
-        if rtype == "BOARD" and "path" in rec:
-            pts = _extract_points_from_path(rec["path"])
-            if len(pts) >= 3:
-                area = Polygon(pts).area
-                if area > best_area:
-                    best_area = area
-                    outline_pts_raw = pts
-        elif rtype == "POLY" and rec.get("layerId") == 11 and "path" in rec:
+        if (rtype == "BOARD" or (rtype == "POLY" and rec.get("layerId") == 11)) and "path" in rec:
             pts = _extract_points_from_path(rec["path"])
             if len(pts) >= 3:
                 area = Polygon(pts).area
@@ -414,24 +497,13 @@ def extract_board_features(
     board_w = round(maxx_raw - minx_raw, 4)
     board_h = round(maxy_raw - miny_raw, 4)
 
-    # 2. Board thickness
-    thickness_mm = 1.6
-    thickness_source = "default_1_6mm"
-    for (rtype, _), rec in pcb.items():
-        if rtype == "D3_ATTRIBUTE" and rec.get("substrateHeight"):
-            try:
-                val = float(rec["substrateHeight"])
-                if 0.2 <= val <= 10.0:
-                    thickness_mm = round(val, 4)
-                    thickness_source = "d3_substrate_height"
-                    break
-            except (ValueError, TypeError):
-                pass
+    # 2. Board physical stackup & thickness
+    thickness_mm, thickness_source, layer_count, copper_oz = _extract_stackup(pcb)
 
     # 3. Mounting holes (layer 12 FILL circles or standalone large PADs)
     mounting_holes: list[dict[str, Any]] = []
     hole_idx = 1
-    for (rtype, rid), rec in pcb.items():
+    for (rtype, _), rec in pcb.items():
         if rtype == "FILL" and rec.get("layerId") == 12 and "path" in rec:
             pts = _extract_points_from_path(rec["path"])
             if len(pts) >= 3:
@@ -463,31 +535,34 @@ def extract_board_features(
                     hole_idx += 1
         elif rtype == "PAD" and not rec.get("parentId"):
             hole = rec.get("hole")
-            if isinstance(hole, list) and len(hole) >= 2:
+            dia = 0.0
+            if isinstance(hole, dict):
+                dia = float(hole.get("width") or hole.get("diameter") or 0.0) * MIL_TO_MM
+            elif isinstance(hole, list) and len(hole) >= 2:
                 try:
                     dia = float(hole[1]) * MIL_TO_MM
                 except (ValueError, TypeError):
                     dia = 0.0
-                if 1.8 <= dia <= 8.0:
-                    cx = float(rec.get("x", 0.0)) * MIL_TO_MM + ox
-                    cy = float(rec.get("y", 0.0)) * MIL_TO_MM + oy
-                    mounting_holes.append(
-                        {
-                            "id": f"MH{hole_idx}",
-                            "designator": None,
-                            "center_mm": [round(cx, 4), round(cy, 4)],
-                            "diameter_mm": round(dia, 4),
-                            "pad_outer_diameter_mm": None,
-                            "slot_length_mm": None,
-                            "slot_angle_deg": None,
-                            "plated": bool(rec.get("plated", 0)),
-                            "source_primitive": "epcb2_pad",
-                            "role": "screw_mounting",
-                            "screw_spec": None,
-                            "head_keepout_diameter_mm": round(dia + 3.0, 4),
-                        }
-                    )
-                    hole_idx += 1
+            if 1.8 <= dia <= 8.0:
+                cx = float(rec.get("centerX", rec.get("x", 0.0))) * MIL_TO_MM + ox
+                cy = float(rec.get("centerY", rec.get("y", 0.0))) * MIL_TO_MM + oy
+                mounting_holes.append(
+                    {
+                        "id": f"MH{hole_idx}",
+                        "designator": None,
+                        "center_mm": [round(cx, 4), round(cy, 4)],
+                        "diameter_mm": round(dia, 4),
+                        "pad_outer_diameter_mm": None,
+                        "slot_length_mm": None,
+                        "slot_angle_deg": None,
+                        "plated": bool(rec.get("plated", 0)),
+                        "source_primitive": "epcb2_pad",
+                        "role": "screw_mounting",
+                        "screw_spec": None,
+                        "head_keepout_diameter_mm": round(dia + 3.0, 4),
+                    }
+                )
+                hole_idx += 1
 
     # 4. Collect component ATTRs by parentId
     attrs_by_parent: dict[str, dict[str, Any]] = {}
@@ -509,26 +584,44 @@ def extract_board_features(
         attrs = dict(rec.get("attrs") or {})
         attrs.update(attrs_by_parent.get(rid, {}))
 
-        designator = str(attrs.get("Designator") or rec.get("designator") or rid)
-        name = str(attrs.get("Name") or "") or None
-        fp_uuid = str(attrs.get("Footprint") or rec.get("footprintId") or "")
-        dev_uuid = str(attrs.get("Device") or "")
-        dev_meta = devices.get(dev_uuid, {})
+        designator = str(attrs.get("Designator") or rec.get("designator") or rid).strip()
+
+        _, fp_uuid_attr = _unpack_json_ref(attrs.get("Footprint") or rec.get("footprintId"))
+        dev_name_attr, dev_uuid_attr = _unpack_json_ref(attrs.get("Device") or attrs.get("DeviceName"))
+
+        dev_meta = devices.get(dev_uuid_attr or "", {})
         dev_attrs = dev_meta.get("attributes") if isinstance(dev_meta, dict) else {}
         if isinstance(dev_attrs, dict):
             for k, v in dev_attrs.items():
                 attrs.setdefault(k, v)
 
-        fp_name = str(attrs.get("FootprintName") or attrs.get("Package") or fp_uuid or "") or None
-        lcsc_raw = str(attrs.get("Supplier Part") or "")
+        fp_name_clean, fp_uuid_from_name = _unpack_json_ref(attrs.get("FootprintName") or attrs.get("Package"))
+        fp_uuid = fp_uuid_attr or fp_uuid_from_name or ""
+        fp_name = fp_name_clean or fp_uuid or None
+
+        raw_name = str(attrs.get("Name") or "").strip()
+        if not raw_name or raw_name.startswith("={"):
+            raw_name = str(
+                attrs.get("Manufacturer Part")
+                or attrs.get("LCSC Part Name")
+                or (dev_meta.get("title") if isinstance(dev_meta, dict) else "")
+                or dev_name_attr
+                or ""
+            ).strip()
+        name = raw_name or None
+
+        lcsc_raw = str(attrs.get("Supplier Part") or "").strip()
         lcsc_part = lcsc_raw if re.match(r"^C[0-9]+$", lcsc_raw) else None
 
         side = "bottom" if int(rec.get("layerId", 1)) == 2 else "top"
         cx = float(rec.get("x", 0.0)) * MIL_TO_MM + ox
         cy = float(rec.get("y", 0.0)) * MIL_TO_MM + oy
-        rot = float(rec.get("rotation", 0.0))
+        rot = float(rec.get("angle", rec.get("rotation", 0.0)))
 
         lx0, ly0, lx1, ly1 = _footprint_local_bbox_mm(footprints.get(fp_uuid))
+        if side == "bottom":
+            # Bottom-layer footprints mirror across X axis before rotation in EasyEDA Pro
+            lx0, lx1 = -lx1, -lx0
         rad = math.radians(rot)
         cos_r, sin_r = math.cos(rad), math.sin(rad)
         corners = [
@@ -550,32 +643,39 @@ def extract_board_features(
         else:
             zmin, zmax = -height_mm, 0.0
 
-        mtype_raw = str(attrs.get("Mounting Type") or "").lower()
-        if "插件" in mtype_raw or "tht" in mtype_raw or "through" in mtype_raw:
+        mtype_raw = f"{attrs.get('Mounting Type', '')} {fp_name or ''}".upper()
+        if any(k in mtype_raw for k in ("插件", "THT", "THROUGH", "-TH_", "HDR-TH", "CONN-TH", "CAP-TH")):
             mtype = "tht"
-        elif "贴片" in mtype_raw or "smd" in mtype_raw or "surface" in mtype_raw:
+        elif any(k in mtype_raw for k in ("贴片", "SMD", "SURFACE", "0402", "0603", "0805", "1206", "LQFP", "QFN", "SOIC", "SOT")):
             mtype = "smd"
         else:
             mtype = "unknown"
 
         combined_text = f"{designator} {name or ''} {fp_name or ''}"
-        is_conn_candidate = bool(
+        is_ui = bool(UI_DES_RE.match(designator))
+        is_non_conn = bool(NON_CONNECTOR_DES_RE.match(designator))
+        is_side_conn_candidate = (not is_non_conn) and (not is_ui) and bool(
             CONNECTOR_DES_RE.match(designator) or CONNECTOR_NAME_RE.search(combined_text)
         )
+        # Edge-mounted buttons/switches (<= 3.0mm from board edge) can also be side cutouts;
+        # interior LEDs/switches stay as top-face UI items without emitting false connector warnings.
+        is_edge_ui_candidate = is_ui
+
         is_heat = designator.upper().startswith(("Q", "U", "IC", "MOS")) and any(
-            k in combined_text.upper() for k in ("MOS", "DRV", "LDO", "REG", "BUCK", "TO-252", "TO-263", "TO-220", "PDFN")
+            k in combined_text.upper()
+            for k in ("MOS", "DRV", "LDO", "REG", "BUCK", "TO-252", "TO-263", "TO-220", "PDFN")
         )
 
-        # Connector edge proximity & override resolution
         resolved_face: str | None = None
         ov = conn_ov_map.get(designator)
         if ov:
             if ov["action"] == "cutout":
                 resolved_face = ov["access_face"]
             elif ov["action"] == "ignore":
-                is_conn_candidate = False
+                is_side_conn_candidate = False
+                is_edge_ui_candidate = False
 
-        if is_conn_candidate and resolved_face is None:
+        if (is_side_conn_candidate or is_edge_ui_candidate) and resolved_face is None:
             edge_dists = {
                 "west": b2_xmin,
                 "east": board_w - b2_xmax,
@@ -587,21 +687,22 @@ def extract_board_features(
             second_dist = sorted_edges[1][1]
             if best_dist <= EDGE_PROXIMITY_MM:
                 if abs(second_dist - best_dist) <= AMBIGUITY_TIE_MM and second_dist <= EDGE_PROXIMITY_MM:
-                    warnings.append(
-                        {
-                            "code": WarningCode.WARN_AMBIGUOUS_CONNECTOR.value,
-                            "severity": "warning",
-                            "entity_id": designator,
-                            "message": (
-                                f"Connector {designator} is equidistant to two board edges "
-                                f"({best_face}:{best_dist:.2f}mm, {sorted_edges[1][0]}:{second_dist:.2f}mm); "
-                                "cutout skipped by default."
-                            ),
-                        }
-                    )
+                    if is_side_conn_candidate:
+                        warnings.append(
+                            {
+                                "code": WarningCode.WARN_AMBIGUOUS_CONNECTOR.value,
+                                "severity": "warning",
+                                "entity_id": designator,
+                                "message": (
+                                    f"Connector {designator} is equidistant to two board edges "
+                                    f"({best_face}:{best_dist:.2f}mm, {sorted_edges[1][0]}:{second_dist:.2f}mm); "
+                                    "cutout skipped by default."
+                                ),
+                            }
+                        )
                 else:
                     resolved_face = best_face
-            else:
+            elif is_side_conn_candidate:
                 warnings.append(
                     {
                         "code": WarningCode.WARN_AMBIGUOUS_CONNECTOR.value,
@@ -643,7 +744,7 @@ def extract_board_features(
             "model_3d": None,
             "is_connector": resolved_face is not None,
             "is_heat_source": is_heat,
-            "is_user_interface": bool(re.search(r"(SW|KEY|BTN|LED)", designator, re.IGNORECASE)),
+            "is_user_interface": is_ui,
             "movable_in_optimization": False,
             "thermal": None,
         }
@@ -707,7 +808,26 @@ def extract_board_features(
             }
         )
 
-    # 6. Keepout regions
+    # 6. Keepout regions & bound HEIGHT rules
+    height_rules_mm: dict[str, float] = {}
+    for (rtype, rid), rec in pcb.items():
+        if rtype == "RULE" and "HEIGHT" in rid.upper():
+            ctx = rec.get("ruleContext") or {}
+            if isinstance(ctx, dict) and ctx.get("maxHeight") is not None:
+                raw_h = float(ctx["maxHeight"])
+                # .epcb2 RULE internal unit can be 10-mil or mm; if unit=='mm' and <= 50 keep mm, else 10-mil
+                if raw_h > 0:
+                    height_rules_mm[rid] = raw_h * 0.254 if raw_h > 100 else raw_h
+
+    region_max_h: dict[str, float] = {}
+    for (rtype, _), rec in pcb.items():
+        if rtype == "RULE_SELECTOR":
+            sel = rec.get("ruleSelect")
+            if isinstance(sel, list) and len(sel) >= 2 and sel[0] == "REGION":
+                reg_id = str(sel[1])
+                for h_val in height_rules_mm.values():
+                    region_max_h[reg_id] = h_val
+
     rule_type_map = {
         2: "NO_COMPONENTS",
         5: "NO_WIRES",
@@ -734,7 +854,7 @@ def extract_board_features(
                 "layer_id": lid,
                 "side": side,
                 "rule_types": mapped,
-                "max_height_mm": None,
+                "max_height_mm": region_max_h.get(rid),
                 "polygon_mm": [[round(p[0] + ox, 4), round(p[1] + oy, 4)] for p in pts],
                 "holes_mm": [],
             }
@@ -743,7 +863,7 @@ def extract_board_features(
     # 7. Routing state
     track_count = sum(
         1 for (rt, _), r in pcb.items()
-        if rt in {"LINE", "TRACK", "ARC"} and int(r.get("layerId", 0)) in {1, 2, 15, 16, 17, 18}
+        if rt in {"LINE", "TRACK", "ARC"} and int(r.get("layerId", 0)) in ({1, 2} | set(range(15, 47)))
     )
     via_count = sum(1 for (rt, _) in pcb if rt == "VIA")
     pour_count = sum(1 for (rt, _) in pcb if rt in {"POUR", "COPPERAREA"})
@@ -756,6 +876,26 @@ def extract_board_features(
             pcb_uuid = next(iter(pcbs.keys()))
         elif isinstance(pcbs, list) and pcbs:
             pcb_uuid = str(pcbs[0])
+
+    board_dict: dict[str, Any] = {
+        "outline_mm": outline_norm,
+        "cutouts_mm": [],
+        "bbox_2d_mm": {
+            "xmin": 0.0,
+            "ymin": 0.0,
+            "xmax": board_w,
+            "ymax": board_h,
+        },
+        "thickness_mm": thickness_mm,
+        "thickness_source": thickness_source,
+        "layer_count": layer_count,
+        "edge_panelization": {
+            "default_edge_type": "routed",
+            "vcut_edges": [],
+        },
+    }
+    if copper_oz is not None:
+        board_dict["copper_weight_oz"] = copper_oz
 
     features: dict[str, Any] = {
         "schema_version": "1.0.0",
@@ -788,23 +928,7 @@ def extract_board_features(
             "z_datum": "pcb_bottom_face_z0",
             "handedness": "right_handed_z_up",
         },
-        "board": {
-            "outline_mm": outline_norm,
-            "cutouts_mm": [],
-            "bbox_2d_mm": {
-                "xmin": 0.0,
-                "ymin": 0.0,
-                "xmax": board_w,
-                "ymax": board_h,
-            },
-            "thickness_mm": thickness_mm,
-            "thickness_source": thickness_source,
-            "layer_count": 2,
-            "edge_panelization": {
-                "default_edge_type": "routed",
-                "vcut_edges": [],
-            },
-        },
+        "board": board_dict,
         "mounting_holes": mounting_holes,
         "components": components,
         "connectors": connectors,

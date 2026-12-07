@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any
 
@@ -76,6 +77,33 @@ def _select_screw_spec(hole_dia_mm: float, explicit_spec: str | None) -> str:
     return "M3"
 
 
+def _dist_point_to_bbox2d(px: float, py: float, b2: dict[str, float]) -> float:
+    dx = max(float(b2["xmin"]) - px, 0.0, px - float(b2["xmax"]))
+    dy = max(float(b2["ymin"]) - py, 0.0, py - float(b2["ymax"]))
+    return math.hypot(dx, dy)
+
+
+def _compute_standard_outer_volume(
+    span_w: float,
+    span_l: float,
+    board_t: float,
+    max_top_z: float,
+    max_bot_z: float,
+    has_tht: bool,
+    process: str,
+    datum_mode: str,
+) -> float:
+    t_std = WALL_BY_PROCESS_STANDARD[process]
+    xy_std = 0.20 if datum_mode == "board_edge_slot" else 0.45
+    top_std = 0.90
+    tht_std = 1.20 if has_tht else 0.0
+    bot_std = max(0.90, tht_std) if max_bot_z > 0.0 else max(1.50, tht_std)
+    ow = span_w + 2.0 * xy_std + 2.0 * t_std
+    ol = span_l + 2.0 * xy_std + 2.0 * t_std
+    oh = board_t + max_top_z + top_std + max_bot_z + bot_std + 2.0 * t_std
+    return ow * ol * oh
+
+
 def solve_enclosure(
     board_features: dict[str, Any],
     *,
@@ -136,19 +164,38 @@ def solve_enclosure(
             details={"geometry_mode": geometry_mode, "datum_mode": datum_mode},
         )
 
-    # Check if any component fell back to estimated height
     components = board_features.get("components", [])
+    conn_overrides = {c["designator"]: c for c in applied_overrides.get("connectors", [])}
+
+    # Determine active cutout designators so non-cutout components stay safely inside inner cavity
+    active_cutout_des: set[str] = set()
+    for conn in board_features.get("connectors", []):
+        des = conn["designator"]
+        ov = conn_overrides.get(des)
+        if ov and ov.get("action") == "ignore":
+            continue
+        active_cutout_des.add(des)
+
     has_estimated_height = any(c.get("height_source") == "estimated" for c in components)
     has_tht = any(c.get("mounting_type") in {"tht", "hybrid"} for c in components)
 
     max_top_z = 0.0
     max_bot_z = 0.0
+    env_half_x = board_w / 2.0
+    env_half_y = board_h / 2.0
     for c in components:
         h_mm = float(c.get("height_mm", 0.0))
         if c.get("side") == "top":
             max_top_z = max(max_top_z, h_mm)
         else:
             max_bot_z = max(max_bot_z, h_mm)
+        if c["designator"] not in active_cutout_des:
+            b2 = c["bbox_2d_mm"]
+            env_half_x = max(env_half_x, abs(float(b2["xmin"]) - cx), abs(float(b2["xmax"]) - cx))
+            env_half_y = max(env_half_y, abs(float(b2["ymin"]) - cy), abs(float(b2["ymax"]) - cy))
+
+    span_w = 2.0 * env_half_x
+    span_l = 2.0 * env_half_y
 
     # Clearances per docs/04_sw_preferences.md & C04/C05
     if datum_mode == "board_edge_slot":
@@ -174,7 +221,6 @@ def solve_enclosure(
     else:
         bot_z = max(1.00 if compact_mode else 1.50, tht_reserve)
 
-    # Wall thickness & A01/A02 check
     t_wall = WALL_BY_PROCESS_COMPACT[process] if compact_mode else WALL_BY_PROCESS_STANDARD[process]
     t_wall_min = float(profile["wall_thickness_min_mm"])
     if t_wall < t_wall_min:
@@ -183,6 +229,42 @@ def solve_enclosure(
             f"Wall thickness {t_wall} mm < process minimum {t_wall_min} mm.",
             details={"rule_id": "A02", "t_wall": t_wall, "min_mm": t_wall_min},
         )
+
+    # Compact -20% outer envelope volume feasibility gate (SKILL.md Section 1.1)
+    std_vol = _compute_standard_outer_volume(
+        span_w, span_l, board_t, max_top_z, max_bot_z, has_tht, process, datum_mode
+    )
+    if compact_mode:
+        def _vol(tw: float, bz: float) -> float:
+            return (span_w + 2.0 * pcb_xy + 2.0 * tw) * (span_l + 2.0 * pcb_xy + 2.0 * tw) * (
+                board_t + max_top_z + top_z + max_bot_z + bz + 2.0 * tw
+            )
+
+        cur_vol = _vol(t_wall, bot_z)
+        if (std_vol - cur_vol) / std_vol < 0.20 - 1e-9:
+            # Try stepping down to hard process/clearance floor (A01/A02 wall_min, C04 bot_z floor)
+            bot_z_floor = max(0.50, tht_reserve)
+            floor_vol = _vol(t_wall_min, bot_z_floor)
+            max_red_pct = ((std_vol - floor_vol) / std_vol) * 100.0
+            if max_red_pct < 20.0 - 1e-6:
+                wall_rule = "A01" if process == "injection_mold" else "A02"
+                raise MechEDAError(
+                    ErrorCode.ERR_NO_FEASIBLE_SOLUTION,
+                    (
+                        f"Compact -20% volume target is infeasible without violating {wall_rule}/C04/C05 "
+                        f"(max achievable reduction = {max_red_pct:.2f}% < 20.0%)."
+                    ),
+                    details={
+                        "goal": "compact",
+                        "target_reduction_pct": 20.0,
+                        "max_achievable_reduction_pct": round(max_red_pct, 2),
+                        "standard_outer_volume_mm3": round(std_vol, 2),
+                        "min_feasible_outer_volume_mm3": round(floor_vol, 2),
+                        "conflicting_rule_ids": [wall_rule, "C04", "C05"],
+                    },
+                )
+            t_wall = t_wall_min
+            bot_z = bot_z_floor
 
     # Split lip geometry with A17 local rim thickening protection
     lip_height = 1.2
@@ -204,9 +286,8 @@ def solve_enclosure(
         outer_lip = raw_outer_lip
         inner_lip = raw_inner_lip
 
-    # Enclosure envelope dimensions (SW-friendly centered XY, Z=0 at PCB bottom)
-    inner_w = board_w + 2.0 * pcb_xy
-    inner_l = board_h + 2.0 * pcb_xy
+    inner_w = span_w + 2.0 * pcb_xy
+    inner_l = span_l + 2.0 * pcb_xy
     outer_w = inner_w + 2.0 * t_wall
     outer_l = inner_l + 2.0 * t_wall
 
@@ -218,7 +299,7 @@ def solve_enclosure(
     parting_z = board_t
     outer_volume = outer_w * outer_l * outer_h
 
-    # Screw bosses (SW preferences)
+    # Screw bosses (SW preferences; suppress ribs if components sit closer than boss_od/2 + 2.5mm)
     screw_bosses: list[dict[str, Any]] = []
     max_delta_float = 0.125
     if screw_holes:
@@ -229,8 +310,14 @@ def solve_enclosure(
         row = SCREW_BOSS_TABLE[spec]
         max_delta_float = max(max_delta_float, row["delta_float_mm"])
         upper_id = row["upper_id_cnc_mm"] if process == "cnc_alu" else row["upper_id_plastic_mm"]
-        hx = float(h["center_mm"][0]) - cx
-        hy = float(h["center_mm"][1]) - cy
+        hx_bf, hy_bf = float(h["center_mm"][0]), float(h["center_mm"][1])
+        hx = hx_bf - cx
+        hy = hy_bf - cy
+        min_comp_dist = min(
+            (_dist_point_to_bbox2d(hx_bf, hy_bf, c["bbox_2d_mm"]) for c in components if c.get("side") == "top"),
+            default=999.0,
+        )
+        rib_cnt = 4 if min_comp_dist >= (row["upper_od_mm"] / 2.0 + 2.0) else 0
         screw_bosses.append(
             {
                 "hole_id": str(h["id"]),
@@ -243,7 +330,7 @@ def solve_enclosure(
                 "cbore_dia_mm": row["cbore_dia_mm"],
                 "upper_id_mm": upper_id,
                 "upper_od_mm": row["upper_od_mm"],
-                "rib_count": 4,
+                "rib_count": rib_cnt,
                 "rib_thickness_mm": rib_t,
             }
         )
@@ -255,7 +342,6 @@ def solve_enclosure(
     else:
         fastening_policy = "self_tapping_screw_boss"
 
-    # C01 Tolerance stackup
     stackup = compute_cutout_tolerance_stackup(
         process=process,
         datum_mode=datum_mode,
@@ -263,10 +349,6 @@ def solve_enclosure(
         compact_mode=compact_mode,
     )
 
-    # Apply connector overrides and compute cutouts
-    conn_overrides = {
-        c["designator"]: c for c in applied_overrides.get("connectors", [])
-    }
     cutouts: list[dict[str, Any]] = []
     for conn in board_features.get("connectors", []):
         des = conn["designator"]
@@ -287,14 +369,8 @@ def solve_enclosure(
         )
         half_clr = c_stack["selected_half_clearance_mm"]
 
-        # Shift center_on_face_mm from board_features origin to CAD centered origin
         u_raw, z_raw = float(prof["center_on_face_mm"][0]), float(prof["center_on_face_mm"][1])
-        if face in {"north", "south"}:
-            u_cad = u_raw - cx
-        elif face in {"east", "west"}:
-            u_cad = u_raw - cy
-        else:
-            u_cad = u_raw - cx
+        u_cad = (u_raw - cy) if face in {"east", "west"} else (u_raw - cx)
 
         cutouts.append(
             {
@@ -315,7 +391,6 @@ def solve_enclosure(
             }
         )
 
-    # Thermal network if requested or heat sources exist
     th_override = applied_overrides.get("thermal", {})
     heat_sources: list[dict[str, Any]] = []
     if th_override.get("power_sources"):

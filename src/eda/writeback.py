@@ -3,8 +3,9 @@
 Enforces docs/01_interfaces_and_rules.md Section 2 & SKILL.md Section 4.1:
 - Always creates .eprj3.bak and .epcb2.bak before modifying disk files.
 - Refuses Level 2 moves on routed boards unless --allow-ripup is explicitly passed.
-- Runs `lceda-pro format validate --lenient` and DRC diffing when CLI is available;
-  rolls back automatically on validation failure.
+- When run_cli_verify=True (default), mandates `lceda-pro format validate --lenient` and
+  `pcb_Drc.checkDetailed()` diff (`drc_after <= drc_before` and `drc_after == 0` unless baseline had errors);
+  propagates ERR_LCEDA_CLI_UNAVAILABLE and rolls back atomically on any failure.
 """
 
 from __future__ import annotations
@@ -54,13 +55,10 @@ def writeback_project(
     parsed = parse_epcb2_documents(epcb2_path)
     next_ticket = int(parsed["max_ticket"]) + 1
 
-    # Capture baseline DRC before writeback if CLI is available
+    # Capture baseline DRC before writeback when live CLI verification is enabled
     drc_before: dict[str, Any] | None = None
     if run_cli_verify:
-        try:
-            drc_before = run_headless_drc(project_path)
-        except MechEDAError:
-            drc_before = None
+        drc_before = run_headless_drc(project_path)
 
     # Create transactional backups
     eprj3_bak = project_path.with_suffix(project_path.suffix + ".bak")
@@ -68,11 +66,9 @@ def writeback_project(
     shutil.copy2(project_path, eprj3_bak)
     shutil.copy2(epcb2_path, epcb2_bak)
 
-    # Build Level 1 zero-DRC-risk REGION height-envelope keepout record around inner cavity perimeter
     ox, oy = features["coordinate_system"]["origin_offset_mm"]
     bw = float(features["board"]["bbox_2d_mm"]["xmax"])
     bh = float(features["board"]["bbox_2d_mm"]["ymax"])
-    # Convert normalized perimeter back to PCB native mil coordinates
     x0_mil = round((0.0 - ox) * MM_TO_MIL, 2)
     y0_mil = round((0.0 - oy) * MM_TO_MIL, 2)
     x1_mil = round((bw - ox) * MM_TO_MIL, 2)
@@ -126,28 +122,20 @@ def writeback_project(
         fmt_res: dict[str, Any] | None = None
         drc_after: dict[str, Any] | None = None
         if run_cli_verify:
-            try:
-                fmt_res = format_validate_file(epcb2_path, lenient=True)
-                if not fmt_res["passed"]:
-                    raise MechEDAError(
-                        ErrorCode.ERR_INVALID_OR_MISSING_OUTLINE,
-                        f"Post-writeback format validate failed: {fmt_res['raw_output'][:200]}",
-                    )
-            except MechEDAError as exc:
-                if exc.code != ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE:
-                    raise
-            try:
-                drc_after = run_headless_drc(project_path)
-            except MechEDAError:
-                drc_after = None
-
-        if drc_before is not None and drc_after is not None:
-            before_cnt = int(drc_before.get("violation_count", 0))
-            after_cnt = int(drc_after.get("violation_count", 0))
-            if after_cnt > before_cnt:
+            fmt_res = format_validate_file(epcb2_path, lenient=True)
+            if not fmt_res["passed"]:
+                raise MechEDAError(
+                    ErrorCode.ERR_INVALID_OR_MISSING_OUTLINE,
+                    f"Post-writeback format validate failed (errors={fmt_res['error_count']}).",
+                    details={"format_validate": fmt_res},
+                )
+            drc_after = run_headless_drc(project_path)
+            before_cnt = int(drc_before["violation_count"]) if drc_before else 0
+            after_cnt = int(drc_after["violation_count"])
+            if after_cnt - before_cnt > 0 or after_cnt > 0:
                 raise MechEDAError(
                     ErrorCode.ERR_PROCESS_CONSTRAINT_BLOCKER,
-                    f"Writeback increased DRC violations ({before_cnt} -> {after_cnt}); rolled back.",
+                    f"Writeback DRC gate failed (drc_before={before_cnt}, drc_after={after_cnt}); rolled back.",
                     details={"drc_before": before_cnt, "drc_after": after_cnt},
                 )
 
@@ -164,7 +152,6 @@ def writeback_project(
             "rolled_back": False,
         }
     except Exception:
-        # Roll back atomically from backups
         shutil.copy2(eprj3_bak, project_path)
         shutil.copy2(epcb2_bak, epcb2_path)
         raise

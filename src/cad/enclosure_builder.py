@@ -20,6 +20,7 @@ from build123d import (
     Compound,
     Cylinder,
     Location,
+    Rotation,
     Solid,
     export_step,
     export_stl,
@@ -43,25 +44,51 @@ def _rounded_box(width: float, length: float, height: float, radius: float, z_mi
     return b
 
 
-def _cutout_prism(cutout: dict[str, Any], outer_w: float, outer_l: float, outer_z_min: float, outer_z_max: float) -> Solid:
+def _cutout_prism(
+    cutout: dict[str, Any],
+    outer_w: float,
+    outer_l: float,
+    outer_z_min: float,
+    outer_z_max: float,
+    t_wall: float,
+) -> Solid:
     """Build a cutting prism for an orthogonal wall/top/bottom connector cutout."""
     face = cutout["access_face"]
+    shape = cutout.get("shape", "rect")
     cw = float(cutout["cutout_width_mm"])
     ch = float(cutout["cutout_height_mm"])
+    cr = float(cutout.get("corner_radius_mm", 0.0))
     u, z = float(cutout["center_on_face_cad_mm"][0]), float(cutout["center_on_face_cad_mm"][1])
-    depth = 12.0  # Generous cut depth through wall
+    depth = max(14.0, 4.0 * t_wall)
+
+    if shape == "circle":
+        r = max(cw, ch) / 2.0
+        if face in {"north", "south"}:
+            y_pos = (outer_l / 2.0) if face == "north" else (-outer_l / 2.0)
+            return Cylinder(r, depth, rotation=Rotation(90, 0, 0)).move(Location((u, y_pos, z)))
+        if face in {"east", "west"}:
+            x_pos = (outer_w / 2.0) if face == "east" else (-outer_w / 2.0)
+            return Cylinder(r, depth, rotation=Rotation(0, 90, 0)).move(Location((x_pos, u, z)))
+        z_pos = outer_z_max if face == "top" else outer_z_min
+        return Cylinder(r, depth).move(Location((u, z, z_pos)))
+
+    # Build prism in local (X=width, Y=height, Z=depth) then orient to target wall
+    prism = Box(cw, ch, depth)
+    eff_r = (min(cw, ch) * 0.49) if shape == "stadium" else min(cr, cw * 0.35, ch * 0.35)
+    if shape in {"rounded_rect", "stadium"} and eff_r > 0.05:
+        prism = fillet(prism.edges().filter_by(Axis.Z), radius=eff_r)
 
     if face == "north":
-        return Box(cw, depth, ch).move(Location((u, outer_l / 2.0, z)))
+        return prism.rotate(Axis.X, -90).move(Location((u, outer_l / 2.0, z)))
     if face == "south":
-        return Box(cw, depth, ch).move(Location((u, -outer_l / 2.0, z)))
+        return prism.rotate(Axis.X, 90).move(Location((u, -outer_l / 2.0, z)))
     if face == "east":
-        return Box(depth, cw, ch).move(Location((outer_w / 2.0, u, z)))
+        return prism.rotate(Axis.Z, 90).rotate(Axis.Y, 90).move(Location((outer_w / 2.0, u, z)))
     if face == "west":
-        return Box(depth, cw, ch).move(Location((-outer_w / 2.0, u, z)))
+        return prism.rotate(Axis.Z, 90).rotate(Axis.Y, -90).move(Location((-outer_w / 2.0, u, z)))
     if face == "top":
-        return Box(cw, ch, depth).move(Location((u, z, outer_z_max)))
-    return Box(cw, ch, depth).move(Location((u, z, outer_z_min)))
+        return prism.move(Location((u, z, outer_z_max)))
+    return prism.move(Location((u, z, outer_z_min)))
 
 
 def _build_pcb_assembly(
@@ -145,7 +172,7 @@ def build_enclosure_cad(
         lower_cav = _rounded_box(inner_w, inner_l, parting_z - inner_z_min + 1.0, r_inner, inner_z_min)
         lower = lower - lower_cav
 
-        # Lower male stepped inner lip (with axial tip clearance below upper groove ceiling)
+        # Lower male stepped inner lip
         male_lip_h = max(0.4, lip_h - lip_tip_gap)
         male_outer_w = inner_w + 2.0 * inner_lip_t
         male_outer_l = inner_l + 2.0 * inner_lip_t
@@ -159,7 +186,7 @@ def build_enclosure_cad(
         upper_cav = _rounded_box(inner_w, inner_l, inner_z_max - parting_z + 1.0, r_inner, parting_z - 1.0)
         upper = upper - upper_cav
 
-        # Upper female stepped groove with exact radial clearance = lip_clr
+        # Upper female stepped groove
         groove_w = inner_w + 2.0 * (inner_lip_t + lip_clr)
         groove_l = inner_l + 2.0 * (inner_lip_t + lip_clr)
         female_groove = _rounded_box(
@@ -167,11 +194,16 @@ def build_enclosure_cad(
         )
         upper = upper - female_groove
 
-        # 3. Screw bosses (clamping PCB at z=0 and z=board_thickness, zero overlap)
+        # 3. Screw bosses & root stiffening ribs (docs/04_sw_preferences.md Section 4.3)
         bosses = shell_spec["fastening"]["screw_bosses"]
         board_t = float(enc["board_thickness_mm"])
+        upper_cav_clip = _rounded_box(inner_w, inner_l, inner_z_max - board_t, r_inner, board_t)
+
         for boss in bosses:
             bx, by = float(boss["center_cad_mm"][0]), float(boss["center_cad_mm"][1])
+            rib_cnt = int(boss.get("rib_count", 0))
+            rib_t = float(boss.get("rib_thickness_mm", 1.0))
+
             # Lower standoff from inner_z_min to z=0.0
             lower_boss_h = 0.0 - inner_z_min
             if lower_boss_h > 0.2:
@@ -181,7 +213,7 @@ def build_enclosure_cad(
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 ).move(Location((bx, by, inner_z_min)))
                 lower = lower + standoff
-            # Through-hole and counterbore from bottom
+
             thru_h = 0.0 - outer_z_min + 0.4
             thru_cyl = Cylinder(
                 float(boss["lower_id_mm"]) / 2.0,
@@ -202,12 +234,33 @@ def build_enclosure_cad(
             # Upper screw boss from z=board_t to inner_z_max
             upper_boss_h = inner_z_max - board_t
             if upper_boss_h > 0.5:
+                u_od = float(boss["upper_od_mm"])
                 u_boss = Cylinder(
-                    float(boss["upper_od_mm"]) / 2.0,
+                    u_od / 2.0,
                     upper_boss_h,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 ).move(Location((bx, by, board_t)))
                 upper = upper + u_boss
+
+                # 4 cruciform root stiffening ribs near upper ceiling (leaving >= 50% clearance above PCB)
+                if rib_cnt >= 4 and upper_boss_h > 3.0 and rib_t >= 0.5:
+                    rib_h = min(upper_boss_h * 0.45, max(1.0, upper_boss_h - 2.0))
+                    rib_span = u_od + 2.4
+                    rib_x = Box(
+                        rib_span,
+                        rib_t,
+                        rib_h,
+                        align=(Align.CENTER, Align.CENTER, Align.MAX),
+                    ).move(Location((bx, by, inner_z_max)))
+                    rib_y = Box(
+                        rib_t,
+                        rib_span,
+                        rib_h,
+                        align=(Align.CENTER, Align.CENTER, Align.MAX),
+                    ).move(Location((bx, by, inner_z_max)))
+                    ribs_clipped = (rib_x + rib_y) & upper_cav_clip
+                    upper = upper + ribs_clipped
+
                 pilot_depth = max(0.5, upper_boss_h - 0.5)
                 u_pilot = Cylinder(
                     float(boss["upper_id_mm"]) / 2.0,
@@ -218,7 +271,7 @@ def build_enclosure_cad(
 
         # 4. Connector cutouts
         for cutout in shell_spec.get("cutouts", []):
-            prism = _cutout_prism(cutout, outer_w, outer_l, outer_z_min, outer_z_max)
+            prism = _cutout_prism(cutout, outer_w, outer_l, outer_z_min, outer_z_max, t_wall)
             lower = lower - prism
             upper = upper - prism
 
