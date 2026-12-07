@@ -105,7 +105,7 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 ### 4.1 可独立复算的硬验收标准
 1. **三维零干涉判据**：在 `assembly_check.step` 的精确 OpenCASCADE B-rep 几何上执行两两布尔求交，要求 **`interference_volume_mm3 <= 1e-6`**（明确数学容差，非格式化显示四舍五入）。SolidWorks 第三方复核须使用 mm 单位导入同一 SHA-256 的 `assembly_check.step` 执行干涉检查。
 2. **单件 STL 校验（`A17`）**：仅适用于 3D 打印工艺，要求每个 `.stl` 对应单实体（`len(solids) == 1`）、闭合水密且与同批次 `run_manifest.json` 中 B-rep 体积偏差 `<= 0.5%`。
-3. **`E09` 三方自洽校验**：核对 ① `board_features.json`、② `shell_spec.json`、③ `assembly_check.step` 实际 B-rep 包围盒与关键间隙，三者对应几何尺寸偏差必须 `<= 1e-3 mm`（`abs_tol`）。
+3. **`E09` 三方自洽校验**：核对 ① `board_features.json`、② `shell_spec.json`、③ `assembly_check.step` 实际 B-rep 包围盒与特征尺寸（可比字段清单：`board_width`、`board_height`、`board_thickness`、`max_comp_z`、`mounting_hole_pitch`），三者偏差必须 `<= 0.01 mm`（`abs_tol`，兼容 `.eprj3` 坐标导出舍入）。
 4. **回写安全性证明（Level 1 / Level 2）**：回写必须保留 `.eprj3.bak` 备份、产出变更对象清单，并满足 `drc_after.errors == 0` 且 `drc_after.errors - drc_before.errors <= 0`（明确声明：DRC 差分零新增用于保证布局布线规则合规，不替代电路原理与功能测试）。
 5. **降级验收门禁**：若本次运行触发 `--envelope-box`、`WARN_HEIGHT_FALLBACK_ESTIMATED` 或未消歧的 `WARN_AMBIGUOUS_CONNECTOR`，即使几何布尔零干涉，顶层结论最高只能为 **`passed_with_warnings`**，不得冒充完整实测 `passed`。
 

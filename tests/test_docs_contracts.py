@@ -32,3 +32,14 @@ def test_constraints_v1_has_29_unique_rules_and_4_processes() -> None:
     rule_ids = [rule["rule_id"] for rule in data["rules"]]
     assert len(rule_ids) == 29
     assert len(set(rule_ids)) == 29
+
+    rules_by_id = {rule["rule_id"]: rule for rule in data["rules"]}
+    assert rules_by_id["C03"]["thresholds"]["numerical_noise_eps_mm3"] == 1e-6
+    assert rules_by_id["E09"]["thresholds"]["dimension_sync_tol_mm"] == 0.01
+    assert rules_by_id["A19"]["severity_by_process"]["3d_print_resin"] == "blocker"
+
+    schema_path = REPO_ROOT / "docs" / "schemas" / "board_features.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    warn_severities = schema["properties"]["extraction_warnings"]["items"]["properties"]["severity"]["enum"]
+    assert "error" not in warn_severities
+    assert "geometry_mode" in schema["properties"]["source"]["properties"]

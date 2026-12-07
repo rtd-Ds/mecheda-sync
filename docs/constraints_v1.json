@@ -200,7 +200,7 @@
         "smooth_min_deg": 1.0,
         "textured_min_deg": 2.0
       },
-      "formula": "draft_outer_deg >= 1.0",
+      "formula": "surface_finish == 'textured' ? draft_outer_deg >= 2.0 : draft_outer_deg >= 1.0",
       "evaluator": "cad.check_draft_angles"
     },
     {
@@ -248,7 +248,7 @@
         "cnc_alu": { "boss_wall_min_mm": 1.0, "od_to_id_min_ratio": 1.6 },
         "injection_mold": { "boss_wall_min_mm": 1.0, "od_to_id_max_ratio": 2.4 }
       },
-      "formula": "(boss_od - boss_id) / 2 >= boss_wall_min_mm",
+      "formula": "(boss_od - boss_id) / 2 >= boss_wall_min_mm and (process == 'injection_mold' ? boss_od / boss_id <= od_to_id_max_ratio : boss_od / boss_id >= od_to_id_min_ratio)",
       "evaluator": "cad.check_screw_bosses"
     },
     {
@@ -311,6 +311,11 @@
       "name": "卡扣悬臂梁挠度与工艺许用应变门禁",
       "processes": ["3d_print_resin", "3d_print_nylon", "injection_mold"],
       "severity": "error",
+      "severity_by_process": {
+        "3d_print_resin": "blocker",
+        "3d_print_nylon": "error",
+        "injection_mold": "error"
+      },
       "unit": "mm",
       "check_type": "formula_by_process",
       "errata_note": "废除原表错误的 <= 0.5 * L；改用悬臂梁最大允许挠度公式并按工艺绑定许用应变 eps_allow。光敏树脂脆性大，默认建议改用螺丝柱固定。",
@@ -425,7 +430,7 @@
         "vcut_edge_recommended_mm": 2.0,
         "stamp_hole_edge_min_mm": 1.0
       },
-      "formula": "edge_type == 'vcut' ? dist >= 1.5 : dist >= 0.3 (recommended 0.5)",
+      "formula": "edge_type == 'vcut' ? dist >= 1.5 : (edge_type == 'stamp_hole' ? dist >= 1.0 : dist >= 0.3 (recommended 0.5))",
       "evaluator": "solver.check_component_to_board_edge"
     },
     {
@@ -441,7 +446,7 @@
         "G_safety_min_mm": 0.20,
         "require_both_wc_and_rss_outputs": true
       },
-      "formula": "G0_wc = G_safety + sum(det_terms) + sum(rss_terms); G0_rss = G_safety + sum(det_terms) + sqrt(sum(t^2 for t in rss_terms))",
+      "formula": "delta_cutout = process_profiles[process].cutout_pos_tol_mm (half-band); G0_wc = G_safety + sum(det_terms) + sum(rss_terms); G0_rss = G_safety + sum(det_terms) + sqrt(sum(t^2 for t in rss_terms)); pass iff design_half_clearance_mm >= (compact_mode ? G0_rss : G0_wc)",
       "evaluator": "solver.compute_cutout_tolerance_stackup"
     },
     {
@@ -458,7 +463,7 @@
         "cnc_alu": { "lip_clearance_min_mm": 0.10, "moving_clearance_min_mm": 0.15 },
         "injection_mold": { "lip_clearance_min_mm": 0.15, "moving_clearance_min_mm": 0.25 }
       },
-      "formula": "lip_clearance_mm >= thresholds_by_process[process].lip_clearance_min_mm",
+      "formula": "lip_clearance_mm >= thresholds_by_process[process].lip_clearance_min_mm and (if moving_part: moving_clearance_mm >= thresholds_by_process[process].moving_clearance_min_mm)",
       "evaluator": "cad.check_lip_and_mating_clearance"
     },
     {
@@ -471,9 +476,9 @@
       "check_type": "max",
       "thresholds": {
         "max_interference_volume_mm3": 0.0,
-        "numerical_noise_eps_mm3": 0.0001
+        "numerical_noise_eps_mm3": 1e-06
       },
-      "formula": "boolean_common_volume(shell_solids, pcb_and_components_solids) <= 1e-4",
+      "formula": "boolean_common_volume(shell_solids, pcb_and_components_solids) <= 1e-6",
       "evaluator": "cad.check_3d_boolean_interference"
     },
     {
@@ -636,7 +641,7 @@
         "format_validate_error_count_max": 0,
         "dimension_sync_tol_mm": 0.01
       },
-      "formula": "drc_errors == 0 and format_validate_errors == 0 and max_abs_diff(report, cad_step, eprj3) <= 0.01",
+      "formula": "drc_errors == 0 and format_validate_errors == 0 and max_abs_diff(report, cad_step, eprj3; fields=[board_width, board_height, board_thickness, max_comp_z, mounting_hole_pitch]) <= 0.01",
       "evaluator": "solver.verify_tripartite_consistency"
     }
   ],

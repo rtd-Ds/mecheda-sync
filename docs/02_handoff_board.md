@@ -149,6 +149,7 @@
     3. 固化 `case_override.yaml` 最小合法契约、未知键拦截、3D 高度优先级链、CLI 开关归属与规划 MCP 1:1 工具映射；
     4. 明确 `interference_volume_mm3 <= 1e-6` 数学判据、`E09` 三方自洽容差 `1e-3 mm`、`run_manifest.json` SHA-256 血缘追溯、回写 `.eprj3.bak` 备份与 `drc_before/after` 差分、以及降级运行最高 `passed_with_warnings` 门禁；
     5. 在 `src/errors.py` 新增 3 个通用基础设施错误码（`ERR_SCHEMA_VALIDATION_FAILED`、`ERR_NO_FEASIBLE_SOLUTION`、`ERR_CAD_EXPORT_FAILED`）及 `retryable` 字段（共 8 类 `ERR_*` + 2 类 `WARN_*`），`pytest` **10/10 通过**。
+  - **P5.2 跨文件口径最终收口**：同步修复 `docs/constraints_v1.json`（统一 `C03 <= 1e-6 mm³`、`E09 <= 0.01 mm` 可比字段清单、`A19` 光敏树脂 `severity_by_process: blocker`，补齐 `A04/A10/B09/C01/C02` 公式分支与绑定）、`docs/schemas/board_features.schema.json`（`extraction_warnings.severity` 去除 `error`，`source` 补齐 `eprj3_sha256`/`extractor_version`/`geometry_mode`）与 `SKILL.md`，并加锁进 `tests/test_docs_contracts.py` 回归测试。
 - **遗留问题 / 风险**：
   - `shell_spec.schema.json`、`rule_check_report.schema.json`、完整三案例与异常拦截实测报告按计划在 P6–P7 随业务代码同步落盘。
 - **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`** 或 **`Orchestrator (Neon High)`** 引用 `@AGENTS.md`、`@docs/02_handoff_board.md`、`@docs/01_interfaces_and_rules.md`、`@docs/03_eprj3_probe_notes.md` 与 `@docs/04_sw_preferences.md` 立即推进 **P6（`src/solver` 核心公式 + 黄金单测 + 首个真实 `.eprj3` 端到端垂直切片 + Schema 冻结）**。

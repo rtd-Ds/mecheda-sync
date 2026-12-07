@@ -58,6 +58,21 @@
           "type": ["string", "null"],
           "pattern": "^[a-fA-F0-9]{64}$"
         },
+        "eprj3_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[a-fA-F0-9]{64}$",
+          "description": "SHA-256 of the source .eprj3 archive for provenance tracking."
+        },
+        "extractor_version": {
+          "type": ["string", "null"],
+          "description": "MechEDA-Sync extractor version that generated this snapshot."
+        },
+        "geometry_mode": {
+          "type": "string",
+          "enum": ["exact", "envelope_box"],
+          "default": "exact",
+          "description": "Whether board outline is exact orthogonal or degraded via --envelope-box."
+        },
         "step_export_path": {
           "type": ["string", "null"],
           "description": "Path to exported board+component STEP from pcb_ManufactureData.get3DFile()."
@@ -518,7 +533,7 @@
         "required": ["code", "severity", "message"],
         "properties": {
           "code": { "type": "string" },
-          "severity": { "type": "string", "enum": ["info", "warning", "error"] },
+          "severity": { "type": "string", "enum": ["info", "warning"] },
           "entity_id": { "type": ["string", "null"] },
           "message": { "type": "string" }
         }
