@@ -6,7 +6,7 @@
 
 ## 一、 当前状态总览
 
-- **当前阶段**：**阶段 1 · P5 已完成（Python 3.12 + `build123d` 环境排雷、`git init`、脚手架与 Day 1 首笔提交落地），下一优先进入 `P6`（首个端到端垂直切片打通）**
+- **当前阶段**：**阶段 1 · P6 已完成（`shell_spec` & `rule_check_report` Schema 冻结、`src/solver` 核心公式 + 黄金单测、`src/eda` + `src/cad` + CLI 全链路实现，并在真实 `BLDC_Controller.eprj3` 上跑通 `extract -> solve -> build-cad -> verify(0.00 mm³) -> Level 1 writeback(format validate error=0)` 垂直切片），下一优先进入 `P7`（三大工程案例 + 异常拦截证据集 + MCP Server）**
 - **最近更新时间**：2026-12-07
 - **已完成事项**：
   - [x] 立项申报书定稿并通过赛事官方立项审核（2026-12-07 12:26:39）
@@ -35,8 +35,8 @@
 | **P3** | 梳理你的 SolidWorks 画壳个人结构参数偏好（壁厚/止口/螺丝柱/间隙默认值）写入 `docs/04_sw_preferences.md` | `Gemini 4 Hydrogen (Medium)` | `@AGENTS.md` | 已完成 |
 | **P4** | 开源参考对齐（结构特征已由 P3 完整覆盖；仅保留对齐嘉立创官方 `easyeda-*-skill` 的 `SKILL.md` 目录与声明规范，直接并入 P5 执行，不再单独水长文档） | `Gemini 4 Hydrogen (Medium)` | `@docs/01_interfaces_and_rules.md` | 已精简并入 P5 |
 | **P5** | **【已完成】环境排雷 + `git init` 建仓 + 模块脚手架**：① 建立独立 `Python 3.12` `.venv`（`uv`），实测装通 `build123d`/`OCP`/`shapely`/`jsonschema`/`pyyaml`/`pytest`/`mcp` 并跑通最小 STEP 导出与布尔体积测试；② `git init` + `.gitignore` + `pyproject.toml` + `README.md` + `SKILL.md` + `src/{eda,cad,solver,mcp}` + `tests/` 脚手架与异常码定义，完成 Day 1 首笔真实 Commit | `Gemini 4 Neon (Medium)` 或 `Gemini 4 Hydrogen (Medium)` | `@AGENTS.md` `@docs/01_interfaces_and_rules.md` `@docs/04_sw_preferences.md` | 已完成 |
-| **P6（当前最高优先）** | **首个端到端垂直切片（Vertical Slice）打通**：用 1 个最小真实 `.eprj3` 跑通 `mecheda extract -> solve -> build-cad -> verify(0.00 mm³) -> Level 1 writeback(DRC=0)` 全闭环，冻结 `shell_spec.schema.json` 与 `rule_check_report.schema.json` | `Orchestrator (Neon High)` / `Neon (Medium)` | `@docs/01_interfaces_and_rules.md` `@docs/03_eprj3_probe_notes.md` `@docs/04_sw_preferences.md` | **待立即执行** |
-| **P7** | **三大独立工程案例 + 异常拦截证据集（对齐中期与终审通用性要求）**：扩展覆盖案例 1（极限缩体 -20%）、案例 2（`BLDC_Controller` 散热耦合）、案例 3（车载 CAN 法兰与接口重排）+ 自动化异常拦截测试集（`ERR_*` / `WARN_*` 一键复现命令与证据）+ MCP Server 封装 | `Neon (Medium)` + `Claude Sonnet 5.5`（交叉 Review） | `@docs/00_proposal.md` `@docs/01_interfaces_and_rules.md` | 待开始 |
+| **P6** | **【已完成】首个端到端垂直切片（Vertical Slice）打通**：用真实 `BLDC_Controller.eprj3` 跑通 `mecheda extract -> solve -> build-cad -> verify(0.00 mm³ / E09=0.000 mm) -> Level 1 writeback(format validate error=0)` 全闭环，冻结 `shell_spec.schema.json` 与 `rule_check_report.schema.json`，`pytest` 21/21 全绿 | `Orchestrator (Neon High)` / `Neon (Medium)` | `@docs/01_interfaces_and_rules.md` `@docs/03_eprj3_probe_notes.md` `@docs/04_sw_preferences.md` | 已完成 |
+| **P7（当前最高优先）** | **三大独立工程案例 + 异常拦截证据集 + MCP Server**：扩展覆盖案例 1（极限缩体 -20%）、案例 2（`BLDC_Controller` 散热耦合）、案例 3（车载 CAN 法兰与接口重排）+ 自动化异常拦截测试集（`ERR_*` / `WARN_*` 一键复现命令与证据）+ `src/mcp` 标准 MCP Server 封装 | `Neon (Medium)` + `Claude Sonnet 5.5`（交叉 Review） | `@docs/00_proposal.md` `@docs/01_interfaces_and_rules.md` | **待立即执行** |
 
 ---
 
@@ -153,3 +153,17 @@
 - **遗留问题 / 风险**：
   - `shell_spec.schema.json`、`rule_check_report.schema.json`、完整三案例与异常拦截实测报告按计划在 P6–P7 随业务代码同步落盘。
 - **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`** 或 **`Orchestrator (Neon High)`** 引用 `@AGENTS.md`、`@docs/02_handoff_board.md`、`@docs/01_interfaces_and_rules.md`、`@docs/03_eprj3_probe_notes.md` 与 `@docs/04_sw_preferences.md` 立即推进 **P6（`src/solver` 核心公式 + 黄金单测 + 首个真实 `.eprj3` 端到端垂直切片 + Schema 冻结）**。
+
+### [2026-12-07 19:18] P6 核心公式、黄金单测与首个真实 `.eprj3` 端到端垂直切片打通
+- **使用模型**：Gemini 4 Neon (Medium)
+- **修改文件**：`docs/schemas/shell_spec.schema.json`（新建）、`docs/schemas/rule_check_report.schema.json`（新建）、`src/solver/{rules,formulas,engine,__init__}.py`、`src/eda/{lceda_cli,epcb2_parser,writeback,__init__}.py`、`src/cad/{enclosure_builder,verifier,__init__}.py`、`src/cli.py`、`tests/{test_docs_contracts,test_solver_formulas,test_vertical_slice}.py`、`docs/02_handoff_board.md`
+- **完成内容**：
+  - 冻结 `shell_spec.schema.json` 与 `rule_check_report.schema.json`（Draft 2020-12，`schema_version: "1.0.0"`）并纳入 `tests/test_docs_contracts.py` 契约锁；
+  - 实现 `src/solver` 确定性核心公式（`C01` 三基准公差链且 `delta_float` 永在 RSS 根号外、`A19` 悬臂梁挠度与非法参数拦截、`D01/D02` 热阻 `mm->m` 换算、`D03` 导热垫自由厚度分母压缩率、`E02/E06/E07`）与 `case_override.yaml` 严格白名单校验，补齐黄金单测（含 `WC=0.925/RSS=0.770`、`WC=0.725/RSS=0.570`、`y_allow=0.335 mm`、`R_cond=100.0 K/W`）；
+  - 实现 `src/eda`（多文档 `.epcb2` 解析、正交与 `--envelope-box` 几何校验、连接器贴边推断与歧义告警、`lceda-pro` CLI 封装、带 `.bak` 备份与 LF 协议归一的 Level 1 回写及已布线板 Level 2 拦截）；
+  - 实现 `src/cad`（`build123d` 上下壳体/阶梯止口/螺丝柱/连接器开孔建模、单件 STL + 装配 STEP + `run_manifest.json` 导出、精确 B-rep 布尔干涉检查 `C03`、STL 体积偏差 `A17` 与 `E09` 三方自洽校验）并接入 `src/cli.py`；
+  - 在真实工程副本 `BLDC_Controller.eprj3`（`132.08 x 96.52 mm`、105 器件、4 安装孔）上完整跑通 `extract -> solve -> build-cad -> verify -> writeback --level 1`：B-rep 干涉 **`0.0 mm³`**、`E09` 三方最大偏差 **`0.0 mm`**、降级门禁正确判为 `passed_with_warnings`（存在估算高度器件），Level 1 回写后的 `PCB1.epcb2` 经真机 `lceda-pro format validate --lenient` 校验 **`error: 0`**（零新增警告）；`pytest` **21/21 全绿**。
+- **遗留问题 / 风险**：
+  - 当前 `extract` 默认走离线 `.epcb2` 磁盘模式（未自动调用 `lceda-pro` 导出 STEP 获取 `step_bbox` 一级真值），可在 P7 补充可选 `--live-cli` 模式以消除 `WARN_HEIGHT_FALLBACK_ESTIMATED` 并在 `writeback` 中串联实机 `pcb_Drc.checkDetailed()` 差分；
+  - `src/mcp` 标准 MCP Server 与三大工程案例（`compact -20%`、`BLDC_Controller` 散热耦合、车载 CAN 法兰）将在 P7 展开。
+- **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`**（代码实现）配合 **`Claude Sonnet 5.5 (Medium)`**（交叉 Review）引用 `@AGENTS.md`、`@docs/02_handoff_board.md` 与 `@docs/00_proposal.md` 推进 **P7（三大独立工程案例 + 异常拦截证据集 + `src/mcp` 标准 MCP Server 封装）**。

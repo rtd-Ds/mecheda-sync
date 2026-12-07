@@ -5,10 +5,31 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Sequence
+from pathlib import Path
+from typing import Any, Sequence
+
+import build123d as bd
 
 from mecheda import __version__
-from mecheda.errors import MechEDAError
+from mecheda.cad import build_enclosure_cad, verify_build_artifacts
+from mecheda.eda import check_lceda_doctor, extract_board_features, writeback_project
+from mecheda.errors import ErrorCode, MechEDAError
+from mecheda.solver import load_case_override, solve_enclosure
+from mecheda.solver.rules import sha256_file
+
+
+def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _emit(payload: dict[str, Any], as_json: bool, summary: str) -> None:
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print(summary)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -16,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mecheda",
         description=(
             "MechEDA-Sync deterministic board-enclosure co-design CLI "
-            "(extract / solve / build-cad / verify / writeback)."
+            "(extract / solve / build-cad / verify / writeback / doctor)."
         ),
     )
     parser.add_argument(
@@ -26,21 +47,60 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command")
 
-    for name, help_text in (
-        ("extract", "Extract normalized board_features.json from .eprj3."),
-        ("solve", "Solve tolerance stackup, thermal, and process constraints."),
-        ("build-cad", "Generate single-part STL shells and assembly STEP via build123d."),
-        ("verify", "Compute 3D boolean interference volume and verify E09 consistency."),
-        ("writeback", "Safely write Level 1/2 constraints back to .eprj3 with DRC."),
-        ("doctor", "Check Python, build123d, and lceda-pro CLI readiness."),
-    ):
-        sub = subparsers.add_parser(name, help=help_text)
-        sub.add_argument(
-            "--json",
-            action="store_true",
-            dest="as_json",
-            help="Emit machine-readable JSON output.",
-        )
+    # doctor
+    p_doc = subparsers.add_parser("doctor", help="Check Python, build123d, and lceda-pro CLI readiness.")
+    p_doc.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    # extract
+    p_ext = subparsers.add_parser("extract", help="Extract normalized board_features.json from .eprj3.")
+    p_ext.add_argument("project", type=Path, help="Path to .eprj3 project file.")
+    p_ext.add_argument("--out", type=Path, required=True, help="Output board_features.json path.")
+    p_ext.add_argument("--envelope-box", action="store_true", help="Allow orthogonal envelope degradation (<=15% concave).")
+    p_ext.add_argument("--override", type=Path, default=None, help="Optional case_override.yaml path.")
+    p_ext.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    # solve
+    p_sol = subparsers.add_parser("solve", help="Solve tolerance stackup, thermal, and process constraints.")
+    p_sol.add_argument("board_features", type=Path, help="Input board_features.json path.")
+    p_sol.add_argument(
+        "--process",
+        default="3d_print_resin",
+        choices=("3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"),
+        help="Target manufacturing process profile.",
+    )
+    p_sol.add_argument(
+        "--goal",
+        default="standard",
+        choices=("standard", "compact", "thermal_coupled", "flange_mount"),
+        help="Design optimization goal preset.",
+    )
+    p_sol.add_argument("--override", type=Path, default=None, help="Optional case_override.yaml path.")
+    p_sol.add_argument("--out", type=Path, required=True, help="Output shell_spec.json path.")
+    p_sol.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    # build-cad
+    p_cad = subparsers.add_parser("build-cad", help="Generate single-part STL/STEP shells and assembly STEP via build123d.")
+    p_cad.add_argument("board_features", type=Path, help="Input board_features.json path.")
+    p_cad.add_argument("shell_spec", type=Path, help="Input shell_spec.json path.")
+    p_cad.add_argument("--out-dir", type=Path, required=True, help="Output directory for CAD files and run_manifest.json.")
+    p_cad.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    # verify
+    p_ver = subparsers.add_parser("verify", help="Compute 3D boolean interference volume and verify E09 consistency.")
+    p_ver.add_argument("manifest", type=Path, help="Input run_manifest.json path.")
+    p_ver.add_argument("board_features", type=Path, help="Input board_features.json path.")
+    p_ver.add_argument("shell_spec", type=Path, help="Input shell_spec.json path.")
+    p_ver.add_argument("--out", type=Path, required=True, help="Output rule_check_report.json path.")
+    p_ver.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    # writeback
+    p_wb = subparsers.add_parser("writeback", help="Safely write Level 1/2 constraints back to .eprj3 with DRC.")
+    p_wb.add_argument("project", type=Path, help="Path to .eprj3 project file.")
+    p_wb.add_argument("shell_spec", type=Path, help="Input shell_spec.json path.")
+    p_wb.add_argument("--level", type=int, default=1, choices=(1, 2), help="Writeback safety tier (1 or 2).")
+    p_wb.add_argument("--allow-ripup", action="store_true", help="Authorize local fanout rip-up for Level 2 on routed PCB.")
+    p_wb.add_argument("--skip-cli-verify", action="store_true", help="Skip live lceda-pro format validate/DRC (offline disk mode).")
+    p_wb.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
     return parser
 
@@ -52,20 +112,160 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 0
 
+    as_json = bool(getattr(args, "as_json", False))
+
     try:
-        payload = {
-            "command": args.command,
-            "version": __version__,
-            "status": "not_implemented_yet",
-            "message": f"Subcommand '{args.command}' scaffold is ready; vertical slice lands in P6.",
-        }
-        if getattr(args, "as_json", False):
-            print(json.dumps(payload, ensure_ascii=False))
-        else:
-            print(payload["message"])
+        if args.command == "doctor":
+            lceda_status: dict[str, Any]
+            try:
+                lceda_status = check_lceda_doctor()
+            except MechEDAError as exc:
+                lceda_status = {"available": False, "error": exc.message}
+            payload = {
+                "command": "doctor",
+                "version": __version__,
+                "python": sys.version.split()[0],
+                "build123d": getattr(bd, "__version__", "unknown"),
+                "lceda_pro": lceda_status,
+            }
+            _emit(
+                payload,
+                as_json,
+                f"mecheda {__version__} | Python {payload['python']} | build123d {payload['build123d']} | lceda-pro available={lceda_status['available']}",
+            )
+            return 0
+
+        if args.command == "extract":
+            ov = load_case_override(args.override)
+            features = extract_board_features(
+                args.project,
+                envelope_box=args.envelope_box,
+                override=ov,
+            )
+            _write_json_atomic(args.out, features)
+            payload = {
+                "command": "extract",
+                "status": "ok",
+                "out": str(args.out),
+                "geometry_mode": features["source"]["geometry_mode"],
+                "board_bbox_mm": features["board"]["bbox_2d_mm"],
+                "mounting_holes": len(features["mounting_holes"]),
+                "components": len(features["components"]),
+                "connectors": len(features["connectors"]),
+                "warnings": len(features["extraction_warnings"]),
+            }
+            _emit(
+                payload,
+                as_json,
+                f"Extracted {features['source']['project_name']} -> {args.out} "
+                f"({len(features['components'])} comps, {len(features['mounting_holes'])} holes, {len(features['connectors'])} connectors).",
+            )
+            return 0
+
+        if args.command == "solve":
+            if not args.board_features.exists():
+                raise MechEDAError(
+                    ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+                    f"board_features.json not found: {args.board_features}",
+                )
+            bf = json.loads(args.board_features.read_text(encoding="utf-8"))
+            ov = load_case_override(args.override)
+            spec = solve_enclosure(
+                bf,
+                process=args.process,
+                goal=args.goal,
+                override=ov,
+                source_board_sha256=sha256_file(args.board_features),
+            )
+            _write_json_atomic(args.out, spec)
+            enc = spec["enclosure"]
+            ts = spec["tolerance_stackup"]
+            payload = {
+                "command": "solve",
+                "status": "ok",
+                "out": str(args.out),
+                "process": spec["process"],
+                "goal": spec["goal"],
+                "datum_mode": spec["datum_mode"],
+                "outer_dimensions_mm": [enc["outer_width_mm"], enc["outer_length_mm"], enc["outer_height_mm"]],
+                "G0_wc_mm": ts["G0_wc_mm"],
+                "G0_rss_mm": ts["G0_rss_mm"],
+            }
+            _emit(
+                payload,
+                as_json,
+                f"Solved {spec['process']}/{spec['goal']} -> {args.out} "
+                f"(outer {enc['outer_width_mm']:.2f}x{enc['outer_length_mm']:.2f}x{enc['outer_height_mm']:.2f} mm, "
+                f"C01 WC={ts['G0_wc_mm']:.3f}mm / RSS={ts['G0_rss_mm']:.3f}mm).",
+            )
+            return 0
+
+        if args.command == "build-cad":
+            bf = json.loads(args.board_features.read_text(encoding="utf-8"))
+            ss = json.loads(args.shell_spec.read_text(encoding="utf-8"))
+            manifest = build_enclosure_cad(
+                bf,
+                ss,
+                args.out_dir,
+                board_features_path=args.board_features,
+                shell_spec_path=args.shell_spec,
+            )
+            payload = {
+                "command": "build-cad",
+                "status": "ok",
+                "manifest": str(args.out_dir / "run_manifest.json"),
+                "artifacts": sorted(manifest["artifacts"].keys()),
+            }
+            _emit(
+                payload,
+                as_json,
+                f"Built CAD artifacts in {args.out_dir}: {', '.join(payload['artifacts'])}.",
+            )
+            return 0
+
+        if args.command == "verify":
+            report = verify_build_artifacts(args.manifest, args.board_features, args.shell_spec)
+            _write_json_atomic(args.out, report)
+            ic = report["interference_check"]
+            tri = report["tripartite_consistency"]
+            payload = {
+                "command": "verify",
+                "status": "ok",
+                "overall_status": report["overall_status"],
+                "out": str(args.out),
+                "interference_volume_mm3": ic["total_interference_volume_mm3"],
+                "e09_max_diff_mm": tri["max_abs_diff_mm"],
+                "summary": report["summary"],
+            }
+            _emit(
+                payload,
+                as_json,
+                f"Verified -> {args.out} | status={report['overall_status']} | "
+                f"C03={ic['total_interference_volume_mm3']:.6f} mm3 | E09 max_diff={tri['max_abs_diff_mm']:.4f} mm.",
+            )
+            return 0 if report["overall_status"] != "failed" else 1
+
+        if args.command == "writeback":
+            ss = json.loads(args.shell_spec.read_text(encoding="utf-8"))
+            res = writeback_project(
+                args.project,
+                ss,
+                level=args.level,
+                allow_ripup=args.allow_ripup,
+                run_cli_verify=not args.skip_cli_verify,
+            )
+            payload = {"command": "writeback", **res}
+            _emit(
+                payload,
+                as_json,
+                f"Level {args.level} writeback committed to {res['epcb2_path']} "
+                f"(backups: {', '.join(res['backup_files'])}).",
+            )
+            return 0
+
         return 0
     except MechEDAError as exc:
-        if getattr(args, "as_json", False):
+        if as_json:
             print(json.dumps(exc.to_dict(), ensure_ascii=False), file=sys.stderr)
         else:
             print(f"{exc}\nRemediation: {exc.remediation}", file=sys.stderr)

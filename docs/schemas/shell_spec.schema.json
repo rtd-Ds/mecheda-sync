@@ -1,0 +1,390 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mecheda-sync.local/schemas/shell_spec.v1.schema.json",
+  "title": "MechEDA-Sync Enclosure Shell Specification (v1.0 Frozen)",
+  "description": "Deterministic parametric enclosure specification produced by src/solver from board_features.json, docs/constraints_v1.json, and docs/04_sw_preferences.md. All dimensions in mm, angles in deg, temperatures in C, thermal resistance in K/W.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "units",
+    "provenance",
+    "process",
+    "goal",
+    "datum_mode",
+    "cad_origin_policy",
+    "enclosure",
+    "split_lip",
+    "clearances_mm",
+    "fastening",
+    "tolerance_stackup",
+    "cutouts",
+    "thermal_solution",
+    "applied_overrides",
+    "solver_warnings"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["length", "angle", "temperature", "thermal_resistance", "power", "current"],
+      "properties": {
+        "length": { "type": "string", "const": "mm" },
+        "angle": { "type": "string", "const": "deg" },
+        "temperature": { "type": "string", "const": "C" },
+        "thermal_resistance": { "type": "string", "const": "K/W" },
+        "power": { "type": "string", "const": "W" },
+        "current": { "type": "string", "const": "A" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_board_sha256",
+        "constraints_version",
+        "solver_version",
+        "preference_profile",
+        "geometry_mode",
+        "generated_at"
+      ],
+      "properties": {
+        "source_board_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+        "source_eprj3_sha256": { "type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$" },
+        "constraints_version": { "type": "string", "minLength": 1 },
+        "solver_version": { "type": "string", "minLength": 1 },
+        "preference_profile": { "type": "string", "minLength": 1 },
+        "geometry_mode": { "type": "string", "enum": ["exact", "envelope_box"] },
+        "generated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "process": {
+      "type": "string",
+      "enum": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"]
+    },
+    "goal": {
+      "type": "string",
+      "enum": ["standard", "compact", "thermal_coupled", "flange_mount"]
+    },
+    "datum_mode": {
+      "type": "string",
+      "enum": ["screw_clearance_hole", "locating_pin", "board_edge_slot"]
+    },
+    "cad_origin_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xy_origin", "z_origin", "pcb_center_shift_mm"],
+      "properties": {
+        "xy_origin": { "type": "string", "const": "pcb_bbox_center" },
+        "z_origin": { "type": "string", "const": "pcb_bottom_face_z0" },
+        "pcb_center_shift_mm": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number" }
+        }
+      }
+    },
+    "enclosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "board_width_mm",
+        "board_height_mm",
+        "board_thickness_mm",
+        "max_top_comp_z_mm",
+        "max_bottom_comp_z_mm",
+        "wall_thickness_mm",
+        "top_wall_thickness_mm",
+        "bottom_wall_thickness_mm",
+        "outer_fillet_radius_mm",
+        "inner_width_mm",
+        "inner_length_mm",
+        "outer_width_mm",
+        "outer_length_mm",
+        "inner_z_min_mm",
+        "inner_z_max_mm",
+        "outer_z_min_mm",
+        "outer_z_max_mm",
+        "outer_height_mm",
+        "parting_plane_z_mm",
+        "outer_volume_mm3"
+      ],
+      "properties": {
+        "board_width_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "board_height_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "board_thickness_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "max_top_comp_z_mm": { "type": "number", "minimum": 0 },
+        "max_bottom_comp_z_mm": { "type": "number", "minimum": 0 },
+        "wall_thickness_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "top_wall_thickness_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "bottom_wall_thickness_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "outer_fillet_radius_mm": { "type": "number", "minimum": 0 },
+        "inner_width_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "inner_length_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "outer_width_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "outer_length_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "inner_z_min_mm": { "type": "number" },
+        "inner_z_max_mm": { "type": "number" },
+        "outer_z_min_mm": { "type": "number" },
+        "outer_z_max_mm": { "type": "number" },
+        "outer_height_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "parting_plane_z_mm": { "type": "number" },
+        "outer_volume_mm3": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "split_lip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "style",
+        "lower_male_upper_female",
+        "lip_height_mm",
+        "lip_clearance_mm",
+        "lip_axial_tip_gap_mm",
+        "lip_lead_chamfer_mm",
+        "outer_lip_thickness_mm",
+        "inner_lip_thickness_mm",
+        "local_rim_thickened",
+        "rim_wall_thickness_mm"
+      ],
+      "properties": {
+        "style": { "type": "string", "const": "stepped_inner_lip" },
+        "lower_male_upper_female": { "type": "boolean" },
+        "lip_height_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "lip_clearance_mm": { "type": "number", "minimum": 0 },
+        "lip_axial_tip_gap_mm": { "type": "number", "minimum": 0 },
+        "lip_lead_chamfer_mm": { "type": "number", "minimum": 0 },
+        "outer_lip_thickness_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "inner_lip_thickness_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "local_rim_thickened": { "type": "boolean" },
+        "rim_wall_thickness_mm": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "clearances_mm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pcb_xy_mm", "top_z_mm", "bottom_z_mm", "tht_bottom_reserve_mm"],
+      "properties": {
+        "pcb_xy_mm": { "type": "number", "minimum": 0 },
+        "top_z_mm": { "type": "number", "minimum": 0 },
+        "bottom_z_mm": { "type": "number", "minimum": 0 },
+        "tht_bottom_reserve_mm": { "type": "number", "minimum": 0 }
+      }
+    },
+    "fastening": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy", "screw_bosses", "snap_fits"],
+      "properties": {
+        "policy": {
+          "type": "string",
+          "enum": ["self_tapping_screw_boss", "tapped_metal_boss", "snap_fit", "board_edge_slot_only"]
+        },
+        "screw_bosses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "hole_id",
+              "center_cad_mm",
+              "pcb_hole_dia_mm",
+              "screw_spec",
+              "delta_float_mm",
+              "lower_id_mm",
+              "lower_od_mm",
+              "cbore_dia_mm",
+              "upper_id_mm",
+              "upper_od_mm",
+              "rib_count",
+              "rib_thickness_mm"
+            ],
+            "properties": {
+              "hole_id": { "type": "string" },
+              "center_cad_mm": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "number" }
+              },
+              "pcb_hole_dia_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "screw_spec": { "type": "string", "enum": ["M2", "M2.5", "M3"] },
+              "delta_float_mm": { "type": "number", "minimum": 0 },
+              "lower_id_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "lower_od_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "cbore_dia_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "upper_id_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "upper_od_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "rib_count": { "type": "integer", "minimum": 0 },
+              "rib_thickness_mm": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
+        "snap_fits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "L_mm",
+              "t_root_mm",
+              "k_section",
+              "y_actual_mm",
+              "y_allow_mm",
+              "eps_allow_pct",
+              "verdict"
+            ],
+            "properties": {
+              "id": { "type": "string" },
+              "L_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "t_root_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "k_section": { "type": "number", "enum": [0.67, 1.09] },
+              "y_actual_mm": { "type": "number", "minimum": 0 },
+              "y_allow_mm": { "type": "number", "minimum": 0 },
+              "eps_allow_pct": { "type": "number", "minimum": 0 },
+              "verdict": { "type": "string", "enum": ["pass", "fail"] }
+            }
+          }
+        }
+      }
+    },
+    "tolerance_stackup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "datum_mode",
+        "process",
+        "selected_mode",
+        "G_safety_mm",
+        "deterministic_terms_mm",
+        "rss_terms_mm",
+        "G0_wc_mm",
+        "G0_rss_mm",
+        "selected_half_clearance_mm"
+      ],
+      "properties": {
+        "datum_mode": {
+          "type": "string",
+          "enum": ["screw_clearance_hole", "locating_pin", "board_edge_slot"]
+        },
+        "process": {
+          "type": "string",
+          "enum": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"]
+        },
+        "selected_mode": { "type": "string", "enum": ["worst_case", "rss"] },
+        "G_safety_mm": { "type": "number", "minimum": 0 },
+        "deterministic_terms_mm": {
+          "type": "object",
+          "additionalProperties": { "type": "number", "minimum": 0 }
+        },
+        "rss_terms_mm": {
+          "type": "object",
+          "additionalProperties": { "type": "number", "minimum": 0 }
+        },
+        "G0_wc_mm": { "type": "number", "minimum": 0 },
+        "G0_rss_mm": { "type": "number", "minimum": 0 },
+        "selected_half_clearance_mm": { "type": "number", "minimum": 0 }
+      }
+    },
+    "cutouts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "designator",
+          "connector_type",
+          "access_face",
+          "shape",
+          "nominal_width_mm",
+          "nominal_height_mm",
+          "cutout_width_mm",
+          "cutout_height_mm",
+          "center_on_face_cad_mm",
+          "entry_chamfer_mm",
+          "half_clearance_wc_mm",
+          "half_clearance_rss_mm",
+          "applied_half_clearance_mm"
+        ],
+        "properties": {
+          "designator": { "type": "string", "minLength": 1 },
+          "connector_type": { "type": "string" },
+          "access_face": { "type": "string", "enum": ["north", "south", "east", "west", "top", "bottom"] },
+          "shape": { "type": "string", "enum": ["rect", "rounded_rect", "circle", "stadium"] },
+          "nominal_width_mm": { "type": "number", "exclusiveMinimum": 0 },
+          "nominal_height_mm": { "type": "number", "exclusiveMinimum": 0 },
+          "cutout_width_mm": { "type": "number", "exclusiveMinimum": 0 },
+          "cutout_height_mm": { "type": "number", "exclusiveMinimum": 0 },
+          "corner_radius_mm": { "type": "number", "minimum": 0 },
+          "center_on_face_cad_mm": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "number" }
+          },
+          "entry_chamfer_mm": { "type": "number", "minimum": 0 },
+          "half_clearance_wc_mm": { "type": "number", "minimum": 0 },
+          "half_clearance_rss_mm": { "type": "number", "minimum": 0 },
+          "applied_half_clearance_mm": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "thermal_solution": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["enabled", "ambient_temp_c", "sources"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ambient_temp_c": { "type": "number" },
+        "max_shell_surface_temp_c": { "type": ["number", "null"] },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "designator",
+              "power_w",
+              "r_total_k_per_w",
+              "t_junction_est_c",
+              "t_shell_outer_est_c"
+            ],
+            "properties": {
+              "designator": { "type": "string" },
+              "power_w": { "type": "number", "minimum": 0 },
+              "r_cond_tim_k_per_w": { "type": ["number", "null"], "minimum": 0 },
+              "r_cond_shell_k_per_w": { "type": ["number", "null"], "minimum": 0 },
+              "r_conv_k_per_w": { "type": ["number", "null"], "minimum": 0 },
+              "r_total_k_per_w": { "type": "number", "minimum": 0 },
+              "t_junction_est_c": { "type": "number" },
+              "t_case_est_c": { "type": ["number", "null"] },
+              "t_shell_outer_est_c": { "type": "number" },
+              "pad_compression_pct": { "type": ["number", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "applied_overrides": {
+      "type": "object",
+      "description": "Audit log of any overrides loaded from case_override.yaml."
+    },
+    "solver_warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "severity", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "severity": { "type": "string", "enum": ["info", "warning"] },
+          "message": { "type": "string" },
+          "details": { "type": "object" }
+        }
+      }
+    }
+  }
+}

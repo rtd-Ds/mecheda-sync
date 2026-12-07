@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mecheda-sync.local/schemas/rule_check_report.v1.schema.json",
+  "title": "MechEDA-Sync Rule Check & Verification Report (v1.0 Frozen)",
+  "description": "Deterministic per-rule verification report combining solver constraints, B-rep 3D interference volume (C03), single-solid STL audit (A17), and E09 tripartite consistency.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "overall_status",
+    "process",
+    "goal",
+    "generated_at",
+    "provenance",
+    "summary",
+    "interference_check",
+    "tripartite_consistency",
+    "rules",
+    "warnings",
+    "applied_overrides"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "overall_status": {
+      "type": "string",
+      "enum": ["passed", "passed_with_warnings", "failed"]
+    },
+    "process": {
+      "type": "string",
+      "enum": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"]
+    },
+    "goal": {
+      "type": "string",
+      "enum": ["standard", "compact", "thermal_coupled", "flange_mount"]
+    },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest_sha256",
+        "board_features_sha256",
+        "shell_spec_sha256",
+        "assembly_step_sha256",
+        "constraints_version",
+        "tool_versions"
+      ],
+      "properties": {
+        "manifest_sha256": { "type": ["string", "null"] },
+        "eprj3_sha256": { "type": ["string", "null"] },
+        "board_features_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+        "shell_spec_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+        "assembly_step_sha256": { "type": ["string", "null"] },
+        "constraints_version": { "type": "string" },
+        "tool_versions": {
+          "type": "object",
+          "additionalProperties": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_rules",
+        "passed",
+        "failed",
+        "undetermined",
+        "na",
+        "blocker_failures",
+        "error_failures",
+        "warning_count"
+      ],
+      "properties": {
+        "total_rules": { "type": "integer", "minimum": 0 },
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "undetermined": { "type": "integer", "minimum": 0 },
+        "na": { "type": "integer", "minimum": 0 },
+        "blocker_failures": { "type": "integer", "minimum": 0 },
+        "error_failures": { "type": "integer", "minimum": 0 },
+        "warning_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "interference_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_interference_volume_mm3", "threshold_mm3", "passed", "pairs"],
+      "properties": {
+        "total_interference_volume_mm3": { "type": "number", "minimum": 0 },
+        "threshold_mm3": { "type": "number", "minimum": 0 },
+        "passed": { "type": "boolean" },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["part_a", "part_b", "volume_mm3", "passed"],
+            "properties": {
+              "part_a": { "type": "string" },
+              "part_b": { "type": "string" },
+              "volume_mm3": { "type": "number", "minimum": 0 },
+              "passed": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "tripartite_consistency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tolerance_mm", "max_abs_diff_mm", "passed", "fields"],
+      "properties": {
+        "tolerance_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "max_abs_diff_mm": { "type": "number", "minimum": 0 },
+        "passed": { "type": "boolean" },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field", "board_features_mm", "shell_spec_mm", "cad_step_mm", "max_diff_mm", "passed"],
+            "properties": {
+              "field": { "type": "string" },
+              "board_features_mm": { "type": ["number", "null"] },
+              "shell_spec_mm": { "type": ["number", "null"] },
+              "cad_step_mm": { "type": ["number", "null"] },
+              "max_diff_mm": { "type": "number", "minimum": 0 },
+              "passed": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule_id", "domain", "severity", "verdict", "measured", "threshold", "unit", "gap", "evidence"],
+        "properties": {
+          "rule_id": { "type": "string", "minLength": 2 },
+          "domain": { "type": "string" },
+          "severity": { "type": "string", "enum": ["blocker", "error", "warning", "info"] },
+          "verdict": { "type": "string", "enum": ["pass", "fail", "undetermined", "na"] },
+          "measured": { "type": ["number", "string", "boolean", "null"] },
+          "threshold": { "type": ["number", "string", "boolean", "null"] },
+          "unit": { "type": "string" },
+          "gap": { "type": ["number", "null"] },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "severity", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "severity": { "type": "string", "enum": ["info", "warning"] },
+          "message": { "type": "string" },
+          "details": { "type": "object" }
+        }
+      }
+    },
+    "applied_overrides": {
+      "type": "object"
+    }
+  }
+}
