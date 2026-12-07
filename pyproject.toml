@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mecheda-sync"
+version = "0.1.0"
+description = "Deterministic board-enclosure electro-mechanical-thermal co-design solver for EasyEDA Pro (.eprj3) and build123d"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "build123d>=0.14.0",
+    "shapely>=2.0.0",
+    "jsonschema>=4.20.0",
+    "pyyaml>=6.0.0",
+    "mcp>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+mecheda = "mecheda.cli:main"
+
+[tool.setuptools]
+package-dir = { "mecheda" = "src" }
+packages = [
+    "mecheda",
+    "mecheda.eda",
+    "mecheda.cad",
+    "mecheda.solver",
+    "mecheda.mcp",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,678 @@
+{
+  "schema_version": "1.0.0",
+  "document_id": "mecheda-sync-constraints-v1",
+  "updated_at": "2026-12-06",
+  "description": "Cleaned, process-stratified, 100% machine-computable electromechanical-thermal constraint dictionary for MechEDA-Sync. Derived from DeepSeek rules.json audit with all 5 mandatory engineering errata from docs/01_interfaces_and_rules.md applied.",
+  "units": {
+    "length": "mm",
+    "angle": "deg",
+    "temperature": "C",
+    "thermal_resistance": "K/W",
+    "current": "A",
+    "power": "W",
+    "volume": "mm3",
+    "strain": "%",
+    "ratio": "dimensionless"
+  },
+  "verdict_enum": ["pass", "fail", "undetermined", "na"],
+  "severity_enum": ["blocker", "error", "warning", "info"],
+  "process_profiles": {
+    "3d_print_resin": {
+      "display_name": "嘉立创 SLA 光敏树脂（样机默认，如 9000R / 8200 / 黑树脂）",
+      "wall_thickness_min_mm": 1.5,
+      "wall_thickness_recommended_mm": 2.0,
+      "min_feature_mm": 0.8,
+      "cutout_pos_tol_mm": 0.20,
+      "linear_tol_pct_over_100mm": 0.2,
+      "mating_clearance_min_mm": 0.20,
+      "moving_part_clearance_min_mm": 0.30,
+      "max_unsupported_overhang_deg": 45.0,
+      "snap_fit_allowable_strain_pct": {
+        "min": 0.8,
+        "max": 1.2,
+        "default": 1.0
+      },
+      "snap_fit_policy": "discouraged_prefer_screw_boss",
+      "max_touch_surface_temp_c": 60.0,
+      "thermal_conductivity_w_per_mk": 0.20,
+      "export_policy": {
+        "require_separate_single_body_stl": true,
+        "required_stl_files": ["upper_shell.stl", "lower_shell.stl"],
+        "assembly_file": "assembly_check.step",
+        "forbid_multi_body_stl": true
+      }
+    },
+    "3d_print_nylon": {
+      "display_name": "嘉立创 SLS PA12 尼龙（功能样机/小批量）",
+      "wall_thickness_min_mm": 1.2,
+      "wall_thickness_recommended_mm": 1.8,
+      "min_feature_mm": 0.8,
+      "cutout_pos_tol_mm": 0.30,
+      "linear_tol_pct_over_100mm": 0.3,
+      "mating_clearance_min_mm": 0.25,
+      "moving_part_clearance_min_mm": 0.35,
+      "max_unsupported_overhang_deg": 90.0,
+      "snap_fit_allowable_strain_pct": {
+        "min": 3.0,
+        "max": 4.0,
+        "default": 3.5
+      },
+      "snap_fit_policy": "allowed",
+      "max_touch_surface_temp_c": 60.0,
+      "thermal_conductivity_w_per_mk": 0.25,
+      "export_policy": {
+        "require_separate_single_body_stl": true,
+        "required_stl_files": ["upper_shell.stl", "lower_shell.stl"],
+        "assembly_file": "assembly_check.step",
+        "forbid_multi_body_stl": true
+      }
+    },
+    "cnc_alu": {
+      "display_name": "嘉立创 CNC 6061 铝合金（高散热/车载结构件）",
+      "wall_thickness_min_mm": 1.0,
+      "wall_thickness_recommended_mm": 1.5,
+      "min_feature_mm": 0.8,
+      "internal_corner_radius_min_mm": 1.0,
+      "cutout_pos_tol_mm": 0.05,
+      "linear_tol_pct_over_100mm": 0.05,
+      "mating_clearance_min_mm": 0.10,
+      "moving_part_clearance_min_mm": 0.15,
+      "snap_fit_allowable_strain_pct": null,
+      "snap_fit_policy": "forbidden_use_fasteners",
+      "max_touch_surface_temp_c": 55.0,
+      "thermal_conductivity_w_per_mk": 167.0,
+      "export_policy": {
+        "require_separate_single_body_stl": false,
+        "required_step_files": ["upper_shell.step", "lower_shell.step"],
+        "assembly_file": "assembly_check.step",
+        "forbid_multi_body_stl": false
+      }
+    },
+    "injection_mold": {
+      "display_name": "注塑量产外壳（ABS / PC）",
+      "wall_thickness_min_mm": 1.2,
+      "wall_thickness_max_mm": 3.5,
+      "wall_thickness_recommended_mm": 2.0,
+      "wall_thickness_transition_ratio_max": 1.5,
+      "min_feature_mm": 0.6,
+      "draft_angle_outer_min_deg": 1.0,
+      "draft_angle_inner_min_deg": 0.5,
+      "cutout_pos_tol_mm": 0.10,
+      "linear_tol_pct_over_100mm": 0.15,
+      "mating_clearance_min_mm": 0.15,
+      "moving_part_clearance_min_mm": 0.25,
+      "snap_fit_allowable_strain_pct": {
+        "min": 1.5,
+        "max": 2.5,
+        "default": 2.0
+      },
+      "snap_fit_policy": "allowed",
+      "max_touch_surface_temp_c": 60.0,
+      "thermal_conductivity_w_per_mk": 0.20,
+      "export_policy": {
+        "require_separate_single_body_stl": false,
+        "required_step_files": ["upper_shell.step", "lower_shell.step"],
+        "assembly_file": "assembly_check.step",
+        "forbid_multi_body_stl": false
+      }
+    }
+  },
+  "tolerance_datum_models": {
+    "screw_clearance_hole": {
+      "label": "模式 A：螺丝通孔定位（无专用紧配定位销）",
+      "deterministic_terms_outside_rss": ["G_safety", "delta_float"],
+      "rss_terms": ["delta_cutout", "delta_smt", "delta_conn"],
+      "defaults_mm": {
+        "G_safety": 0.20,
+        "delta_float": 0.125,
+        "delta_smt": 0.10,
+        "delta_conn": 0.10
+      },
+      "forbidden_double_count": ["shell_inner_cavity_tol"]
+    },
+    "locating_pin": {
+      "label": "模式 B：专用定位销/定位柱紧配定位",
+      "deterministic_terms_outside_rss": ["G_safety"],
+      "rss_terms": ["delta_cutout", "delta_pin", "delta_smt", "delta_conn"],
+      "defaults_mm": {
+        "G_safety": 0.20,
+        "delta_pin": 0.08,
+        "delta_smt": 0.10,
+        "delta_conn": 0.10
+      },
+      "forbidden_double_count": ["shell_inner_cavity_tol", "delta_float"]
+    },
+    "board_edge_slot": {
+      "label": "模式 C：板边卡槽/内腔限位定位（无螺丝定位基准）",
+      "deterministic_terms_outside_rss": ["G_safety"],
+      "rss_terms": ["delta_pcb_outline", "delta_cutout", "delta_smt", "delta_conn"],
+      "defaults_mm": {
+        "G_safety": 0.20,
+        "delta_pcb_outline": 0.15,
+        "delta_smt": 0.10,
+        "delta_conn": 0.10
+      },
+      "forbidden_double_count": ["boss_position_tol", "delta_float", "delta_pin"]
+    }
+  },
+  "rules": [
+    {
+      "rule_id": "A01",
+      "domain": "mechanical",
+      "name": "注塑主壁厚范围与壁厚均匀性",
+      "processes": ["injection_mold"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "range_and_ratio",
+      "thresholds": {
+        "wall_min_mm": 1.2,
+        "wall_max_mm": 3.5,
+        "adjacent_ratio_max": 1.5
+      },
+      "formula": "1.2 <= t_wall <= 3.5 and (t_local_max / t_local_min) <= 1.5",
+      "evaluator": "cad.check_wall_thickness"
+    },
+    {
+      "rule_id": "A02",
+      "domain": "mechanical",
+      "name": "3D 打印 / CNC 最小主壁厚",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu"],
+      "severity": "blocker",
+      "unit": "mm",
+      "check_type": "min_by_process",
+      "thresholds_by_process": {
+        "3d_print_resin": { "min_mm": 1.5, "recommended_mm": 2.0 },
+        "3d_print_nylon": { "min_mm": 1.2, "recommended_mm": 1.8 },
+        "cnc_alu": { "min_mm": 1.0, "recommended_mm": 1.5 }
+      },
+      "formula": "t_wall >= process_profiles[process].wall_thickness_min_mm",
+      "evaluator": "cad.check_wall_thickness"
+    },
+    {
+      "rule_id": "A04",
+      "domain": "mechanical",
+      "name": "注塑外表面最小拔模角",
+      "processes": ["injection_mold"],
+      "severity": "error",
+      "unit": "deg",
+      "check_type": "min",
+      "thresholds": {
+        "smooth_min_deg": 1.0,
+        "textured_min_deg": 2.0
+      },
+      "formula": "draft_outer_deg >= 1.0",
+      "evaluator": "cad.check_draft_angles"
+    },
+    {
+      "rule_id": "A05",
+      "domain": "mechanical",
+      "name": "注塑内表面与加强筋最小拔模角",
+      "processes": ["injection_mold"],
+      "severity": "error",
+      "unit": "deg",
+      "check_type": "min",
+      "thresholds": {
+        "inner_min_deg": 0.5
+      },
+      "formula": "draft_inner_deg >= 0.5",
+      "evaluator": "cad.check_draft_angles"
+    },
+    {
+      "rule_id": "A08",
+      "domain": "mechanical",
+      "name": "加强筋厚度与主壁厚比例约束",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "warning",
+      "unit": "mm",
+      "check_type": "process_conditional",
+      "thresholds_by_process": {
+        "injection_mold": { "ratio_min": 0.5, "ratio_max": 0.7 },
+        "3d_print_resin": { "min_mm": 1.0 },
+        "3d_print_nylon": { "min_mm": 1.0 },
+        "cnc_alu": { "min_mm": 1.0 }
+      },
+      "formula": "injection_mold: 0.5*t_wall <= t_rib <= 0.7*t_wall; others: t_rib >= min_mm",
+      "evaluator": "cad.check_rib_geometry"
+    },
+    {
+      "rule_id": "A10",
+      "domain": "mechanical",
+      "name": "螺丝柱壁厚与螺孔匹配",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "min_by_process",
+      "thresholds_by_process": {
+        "3d_print_resin": { "boss_wall_min_mm": 1.2, "od_to_id_min_ratio": 1.8 },
+        "3d_print_nylon": { "boss_wall_min_mm": 1.0, "od_to_id_min_ratio": 1.7 },
+        "cnc_alu": { "boss_wall_min_mm": 1.0, "od_to_id_min_ratio": 1.6 },
+        "injection_mold": { "boss_wall_min_mm": 1.0, "od_to_id_max_ratio": 2.4 }
+      },
+      "formula": "(boss_od - boss_id) / 2 >= boss_wall_min_mm",
+      "evaluator": "cad.check_screw_bosses"
+    },
+    {
+      "rule_id": "A15",
+      "domain": "mechanical",
+      "name": "注塑非计划倒扣检查",
+      "processes": ["injection_mold"],
+      "severity": "blocker",
+      "unit": "count",
+      "check_type": "max",
+      "thresholds": {
+        "undeclared_undercut_max": 0
+      },
+      "formula": "undeclared_undercut_count == 0",
+      "evaluator": "cad.check_undercuts"
+    },
+    {
+      "rule_id": "A17",
+      "domain": "mechanical",
+      "name": "3D 打印最小特征、悬垂角及嘉立创单件 STL 拆件导出规范",
+      "processes": ["3d_print_resin", "3d_print_nylon"],
+      "severity": "blocker",
+      "unit": "mm",
+      "check_type": "composite",
+      "thresholds_by_process": {
+        "3d_print_resin": {
+          "min_feature_mm": 0.8,
+          "max_overhang_deg": 45.0,
+          "stl_solids_per_file": 1,
+          "require_separate_upper_lower_stl": true
+        },
+        "3d_print_nylon": {
+          "min_feature_mm": 0.8,
+          "max_overhang_deg": 90.0,
+          "stl_solids_per_file": 1,
+          "require_separate_upper_lower_stl": true
+        }
+      },
+      "formula": "min_feature >= 0.8 and stl_connected_solids(upper_shell.stl) == 1 and stl_connected_solids(lower_shell.stl) == 1",
+      "evaluator": "cad.check_3d_print_manufacturability_and_stl_split"
+    },
+    {
+      "rule_id": "A18",
+      "domain": "mechanical",
+      "name": "CNC 内腔垂直角最小圆角半径",
+      "processes": ["cnc_alu"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "min",
+      "thresholds": {
+        "internal_vertical_fillet_min_mm": 1.0,
+        "pocket_depth_to_tool_dia_max": 4.0
+      },
+      "formula": "r_internal_vertical >= 1.0 and pocket_depth / (2 * r_internal_vertical) <= 4.0",
+      "evaluator": "cad.check_cnc_internal_radii"
+    },
+    {
+      "rule_id": "A19",
+      "domain": "mechanical",
+      "name": "卡扣悬臂梁挠度与工艺许用应变门禁",
+      "processes": ["3d_print_resin", "3d_print_nylon", "injection_mold"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "formula_by_process",
+      "errata_note": "废除原表错误的 <= 0.5 * L；改用悬臂梁最大允许挠度公式并按工艺绑定许用应变 eps_allow。光敏树脂脆性大，默认建议改用螺丝柱固定。",
+      "thresholds_by_process": {
+        "3d_print_resin": {
+          "eps_allow_pct": 1.0,
+          "eps_allow_range_pct": [0.8, 1.2],
+          "policy": "discouraged_prefer_screw_boss",
+          "emit_warning_if_used": true
+        },
+        "3d_print_nylon": {
+          "eps_allow_pct": 3.5,
+          "eps_allow_range_pct": [3.0, 4.0],
+          "policy": "allowed",
+          "emit_warning_if_used": false
+        },
+        "injection_mold": {
+          "eps_allow_pct": 2.0,
+          "eps_allow_range_pct": [1.5, 2.5],
+          "policy": "allowed",
+          "emit_warning_if_used": false
+        }
+      },
+      "formula": "y_actual <= k * (eps_allow_pct / 100.0) * (L^2) / t_root; k = 0.67 (uniform) or 1.09 (tapered to t_root/2); require L > 0, t_root > 0, y_actual >= 0, finite inputs; negative margin => fail (abs_tol=1e-9 mm)",
+      "evaluator": "solver.check_snap_fit_deflection"
+    },
+    {
+      "rule_id": "A20",
+      "domain": "mechanical",
+      "name": "注塑单一脱模方向可分模性",
+      "processes": ["injection_mold"],
+      "severity": "blocker",
+      "unit": "boolean",
+      "check_type": "boolean",
+      "thresholds": {
+        "single_parting_axis_required": true
+      },
+      "formula": "parting_axis_count == 1 and trapped_cavity_count == 0",
+      "evaluator": "cad.check_single_pull_direction"
+    },
+    {
+      "rule_id": "B01",
+      "domain": "pcb",
+      "name": "PCB 安装孔到板边最小边距",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "min",
+      "thresholds": {
+        "hole_edge_to_board_edge_min_mm": 1.5
+      },
+      "formula": "dist(hole_center, board_outline) - hole_diameter / 2 >= 1.5",
+      "evaluator": "solver.check_mounting_hole_edge_distance"
+    },
+    {
+      "rule_id": "B02",
+      "domain": "pcb",
+      "name": "螺丝头及壳体螺丝柱禁布区与器件净距",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "blocker",
+      "unit": "mm",
+      "check_type": "min",
+      "thresholds": {
+        "component_to_keepout_min_mm": 0.8
+      },
+      "formula": "dist(comp_bbox_2d, mounting_hole_center) - max(screw_head_r, boss_od/2) >= 0.8",
+      "evaluator": "solver.check_screw_keepout_clearance"
+    },
+    {
+      "rule_id": "B03",
+      "domain": "pcb",
+      "name": "限高区（REGION + HEIGHT Rule）器件高度合规",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "blocker",
+      "unit": "mm",
+      "check_type": "max",
+      "thresholds": {
+        "z_safety_margin_mm": 0.3
+      },
+      "formula": "comp.height_mm + z_safety_margin_mm <= region.max_height_mm",
+      "evaluator": "solver.check_height_keepout_regions"
+    },
+    {
+      "rule_id": "B04",
+      "domain": "pcb",
+      "name": "嘉立创 PCB 常规制造最小线宽/线距/钻孔底线",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "min",
+      "thresholds": {
+        "min_trace_width_mm": 0.127,
+        "min_clearance_mm": 0.127,
+        "min_drill_mm": 0.20
+      },
+      "formula": "trace_width_mm >= 0.127 and clearance_mm >= 0.127 and drill_mm >= 0.20 (verified via lceda-pro DRC)",
+      "evaluator": "eda.check_jlc_pcb_capabilities"
+    },
+    {
+      "rule_id": "B09",
+      "domain": "pcb",
+      "name": "器件到板边最小距离（按铣削/V-cut 分板工艺区分）",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "min_by_edge_type",
+      "errata_note": "修正原值统一 >= 3 mm 会误杀极限缩体 20% 小板的问题；仅 V-cut 分板边保留 >= 1.5–3.0 mm。",
+      "thresholds": {
+        "routed_edge_recommended_mm": 0.5,
+        "routed_edge_min_mm": 0.3,
+        "vcut_edge_min_mm": 1.5,
+        "vcut_edge_recommended_mm": 2.0,
+        "stamp_hole_edge_min_mm": 1.0
+      },
+      "formula": "edge_type == 'vcut' ? dist >= 1.5 : dist >= 0.3 (recommended 0.5)",
+      "evaluator": "solver.check_component_to_board_edge"
+    },
+    {
+      "rule_id": "C01",
+      "domain": "electromechanical",
+      "name": "连接器开孔分基准公差堆叠（Worst-Case & RSS 双口径）",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "blocker",
+      "unit": "mm",
+      "check_type": "tolerance_stackup",
+      "errata_note": "消除双基准重复叠加（定位柱公差与内腔尺寸公差互斥），且确定性安全间隙 G_safety 与螺钉大旷量 delta_float 严禁塞入 RSS 开方项。",
+      "thresholds": {
+        "G_safety_min_mm": 0.20,
+        "require_both_wc_and_rss_outputs": true
+      },
+      "formula": "G0_wc = G_safety + sum(det_terms) + sum(rss_terms); G0_rss = G_safety + sum(det_terms) + sqrt(sum(t^2 for t in rss_terms))",
+      "evaluator": "solver.compute_cutout_tolerance_stackup"
+    },
+    {
+      "rule_id": "C02",
+      "domain": "electromechanical",
+      "name": "上下盖止口与装配配合最小单边间隙",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "min_by_process",
+      "thresholds_by_process": {
+        "3d_print_resin": { "lip_clearance_min_mm": 0.20, "moving_clearance_min_mm": 0.30 },
+        "3d_print_nylon": { "lip_clearance_min_mm": 0.25, "moving_clearance_min_mm": 0.35 },
+        "cnc_alu": { "lip_clearance_min_mm": 0.10, "moving_clearance_min_mm": 0.15 },
+        "injection_mold": { "lip_clearance_min_mm": 0.15, "moving_clearance_min_mm": 0.25 }
+      },
+      "formula": "lip_clearance_mm >= thresholds_by_process[process].lip_clearance_min_mm",
+      "evaluator": "cad.check_lip_and_mating_clearance"
+    },
+    {
+      "rule_id": "C03",
+      "domain": "electromechanical",
+      "name": "整机三维装配布尔干涉零容忍门禁",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "blocker",
+      "unit": "mm3",
+      "check_type": "max",
+      "thresholds": {
+        "max_interference_volume_mm3": 0.0,
+        "numerical_noise_eps_mm3": 0.0001
+      },
+      "formula": "boolean_common_volume(shell_solids, pcb_and_components_solids) <= 1e-4",
+      "evaluator": "cad.check_3d_boolean_interference"
+    },
+    {
+      "rule_id": "C04",
+      "domain": "electromechanical",
+      "name": "最高/底层器件到壳体内壁 Z 向安全间隙",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "min",
+      "thresholds": {
+        "nominal_min_mm": 0.8,
+        "compact_mode_min_mm": 0.5,
+        "downgrade_to_warning_if_height_estimated": true
+      },
+      "formula": "inner_cavity_z_clearance_mm >= (compact_mode ? 0.5 : 0.8)",
+      "evaluator": "solver.check_z_clearance"
+    },
+    {
+      "rule_id": "C05",
+      "domain": "electromechanical",
+      "name": "PCB 边缘到壳体内壁 X/Y 装配间隙",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "error",
+      "unit": "mm",
+      "check_type": "by_datum_mode",
+      "thresholds": {
+        "screw_or_pin_datum_min_mm": 0.30,
+        "board_edge_slot_min_mm": 0.15,
+        "board_edge_slot_max_mm": 0.30
+      },
+      "formula": "datum == 'board_edge_slot' ? (0.15 <= xy_gap <= 0.30) : (xy_gap >= 0.30)",
+      "evaluator": "solver.check_pcb_xy_clearance"
+    },
+    {
+      "rule_id": "C06",
+      "domain": "electromechanical",
+      "name": "外部连接器插头可达性与引导倒角",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "warning",
+      "unit": "mm",
+      "check_type": "composite",
+      "thresholds": {
+        "entry_chamfer_min_mm": 0.3,
+        "max_recess_without_overmold_pocket_mm": 1.5
+      },
+      "formula": "cutout_chamfer_mm >= 0.3 and (wall_outer_face_to_receptacle_mm <= plug_reach_depth_mm)",
+      "evaluator": "cad.check_connector_accessibility"
+    },
+    {
+      "rule_id": "D01",
+      "domain": "thermal",
+      "name": "热源器件结温与壳温热阻网络校验",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "blocker",
+      "unit": "C",
+      "check_type": "max",
+      "thresholds": {
+        "t_j_margin_min_c": 15.0,
+        "t_case_margin_min_c": 10.0,
+        "default_ambient_c": 25.0,
+        "elevated_ambient_c": 40.0
+      },
+      "formula": "T_j_est <= T_j_max - 15.0 and T_case_est <= T_op_max - 10.0",
+      "evaluator": "solver.solve_thermal_network"
+    },
+    {
+      "rule_id": "D02",
+      "domain": "thermal",
+      "name": "外壳可接触表面温度安全限值",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "error",
+      "unit": "C",
+      "check_type": "max_by_process",
+      "thresholds_by_process": {
+        "3d_print_resin": { "max_surface_temp_c": 60.0 },
+        "3d_print_nylon": { "max_surface_temp_c": 60.0 },
+        "injection_mold": { "max_surface_temp_c": 60.0 },
+        "cnc_alu": { "max_surface_temp_c": 55.0 }
+      },
+      "formula": "T_shell_outer_max_c <= thresholds_by_process[process].max_surface_temp_c",
+      "evaluator": "solver.solve_thermal_network"
+    },
+    {
+      "rule_id": "D03",
+      "domain": "thermal",
+      "name": "导热垫压缩率与散热格栅几何安全门禁",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "warning",
+      "unit": "%",
+      "check_type": "composite",
+      "thresholds": {
+        "thermal_pad_compression_min_pct": 15.0,
+        "thermal_pad_compression_max_pct": 35.0,
+        "vent_slot_width_min_mm": 1.5,
+        "vent_slot_width_max_mm": 3.5,
+        "vent_rib_width_min_mm": 1.5
+      },
+      "formula": "pad_compression_pct = (t_free_mm - t_compressed_mm) / t_free_mm * 100 (t_free_mm > 0); 15 <= pad_compression_pct <= 35; 1.5 <= vent_slot_width_mm <= 3.5 and vent_rib_width_mm >= 1.5",
+      "evaluator": "solver.check_thermal_pad_and_vents"
+    },
+    {
+      "rule_id": "E02",
+      "domain": "electrical_thermal",
+      "name": "高功耗器件热降额余量（温度裕量与功率降额比分离计量）",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "warning",
+      "unit": "C",
+      "check_type": "dual_metric",
+      "errata_note": "修正原表 % 与 ℃ 单位混淆：拆分为独立指标 temp_margin_c (℃) 与 power_derating_pct (%)。",
+      "thresholds": {
+        "temp_margin_min_c": 15.0,
+        "power_derating_max_pct": 80.0
+      },
+      "formula": "(T_j_max - T_j_est >= 15.0 C) and (P_actual / P_rated * 100 <= 80.0 %)",
+      "evaluator": "solver.check_thermal_derating"
+    },
+    {
+      "rule_id": "E06",
+      "domain": "electrical_thermal",
+      "name": "大电流走线载流温升校验（IPC-2152，单位严格为 A 与 mm）",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "error",
+      "unit": "A",
+      "check_type": "min_ampacity",
+      "errata_note": "修正原表 A 与线宽单位混淆：输入线宽统一 mm，输出允许载流统一 A。",
+      "thresholds": {
+        "delta_t_max_c": 10.0,
+        "safety_factor": 1.15
+      },
+      "formula": "I_ipc2152_max_a(width_mm, copper_oz, delta_t=10C, is_external) >= I_actual_a * 1.15",
+      "evaluator": "solver.check_trace_ampacity_ipc2152"
+    },
+    {
+      "rule_id": "E07",
+      "domain": "consistency",
+      "name": "全链路标准单位一致性与 mil/10mil/mm 换算门禁",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "blocker",
+      "unit": "boolean",
+      "check_type": "schema_unit_audit",
+      "errata_note": "修正原表 mil/mm 混用：所有序列化 JSON 产物长度必须为 mm，禁止出现未换算的 mil 或 .epcb2 RULE 内部 10-mil 数值。",
+      "thresholds": {
+        "allowed_length_unit": "mm",
+        "mil_to_mm_factor": 0.0254
+      },
+      "formula": "units.length == 'mm' and no_unconverted_mil_fields",
+      "evaluator": "solver.audit_unit_consistency"
+    },
+    {
+      "rule_id": "E09",
+      "domain": "consistency",
+      "name": "三方自洽校验（报告 / 3D 模型 / .eprj3）与 lceda-pro 原生 DRC 清零",
+      "processes": ["3d_print_resin", "3d_print_nylon", "cnc_alu", "injection_mold"],
+      "severity": "blocker",
+      "unit": "mm",
+      "check_type": "tripartite_consistency",
+      "thresholds": {
+        "drc_error_count_max": 0,
+        "format_validate_error_count_max": 0,
+        "dimension_sync_tol_mm": 0.01
+      },
+      "formula": "drc_errors == 0 and format_validate_errors == 0 and max_abs_diff(report, cad_step, eprj3) <= 0.01",
+      "evaluator": "solver.verify_tripartite_consistency"
+    }
+  ],
+  "deprecated_or_delegated": [
+    {
+      "rule_ids": ["B05", "B07", "B08"],
+      "original_topic": "网格铺铜、残铜率均匀性与底层光栅级铜箔检查",
+      "action": "delegated_to_lceda_drc_and_jlc_dfm",
+      "reason": "底层光栅级铜箔分布检查由 lceda-pro 原生 DRC 与嘉立创 DFM 兜底，不在 Python 中重复造轮子（见 docs/01_interfaces_and_rules.md 第 3.5 节）。"
+    }
+  ],
+  "errata_changelog": [
+    {
+      "errata_id": "ERR-01",
+      "affected_rules": ["C01"],
+      "summary": "按螺丝通孔/定位销/板边卡槽三类基准模式隔离公差链，消除定位柱与内腔公差双计，并将 G_safety 与螺钉旷量移出 RSS 开方项。"
+    },
+    {
+      "errata_id": "ERR-02",
+      "affected_rules": ["A19"],
+      "summary": "废除错误公式 <= 0.5*L，改用悬臂梁许用应变公式并按工艺绑定 eps_allow（光敏树脂 0.8-1.2% 默认推荐螺丝柱）。"
+    },
+    {
+      "errata_id": "ERR-03",
+      "affected_rules": ["B09"],
+      "summary": "区分常规铣削边（>=0.3-0.5 mm）与 V-cut 分板边（>=1.5-3.0 mm），避免误杀极限缩体 20% 小板。"
+    },
+    {
+      "errata_id": "ERR-04",
+      "affected_rules": ["A01", "A02", "A04", "A05", "A15", "A17", "A18", "A20", "C02"],
+      "summary": "按制造工艺开关（3d_print_resin/3d_print_nylon/cnc_alu/injection_mold）分层激活规则，并在 A17 落地嘉立创 3D 打印单件 STL 拆件导出门禁。"
+    },
+    {
+      "errata_id": "ERR-05",
+      "affected_rules": ["E02", "E06", "E07", "B05", "B07", "B08"],
+      "summary": "统一标准单位（mm/℃/K/W/A），修复 E02/E06/E07 单位混淆，剥离 B05/B07/B08 光栅检查。"
+    }
+  ]
+}

@@ -1,0 +1,579 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mecheda-sync.local/schemas/board_features.v1.schema.json",
+  "title": "MechEDA-Sync Board Features (v1.0 Frozen)",
+  "description": "Deterministic ECAD-to-MCAD feature snapshot extracted from a JLCEDA Pro (.eprj3/.epcb2) project via lceda-pro CLI + IDX/STEP parsers. All lengths are normalized to millimeters (mm), angles to degrees (deg, CCW positive), temperatures to Celsius (°C), power to Watts (W), and current to Amperes (A).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "units",
+    "source",
+    "coordinate_system",
+    "board",
+    "mounting_holes",
+    "components",
+    "connectors",
+    "keepout_regions",
+    "routing_state",
+    "extraction_warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "Frozen schema semantic version."
+    },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["length", "angle", "temperature", "power", "current"],
+      "properties": {
+        "length": { "type": "string", "const": "mm" },
+        "angle": { "type": "string", "const": "deg" },
+        "temperature": { "type": "string", "const": "C" },
+        "power": { "type": "string", "const": "W" },
+        "current": { "type": "string", "const": "A" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_name",
+        "project_path",
+        "pcb_name",
+        "pcb_uuid",
+        "extracted_at",
+        "lceda_cli_version",
+        "extraction_modes"
+      ],
+      "properties": {
+        "project_name": { "type": "string", "minLength": 1 },
+        "project_path": { "type": "string", "minLength": 1 },
+        "pcb_name": { "type": "string", "minLength": 1 },
+        "pcb_uuid": { "type": "string", "minLength": 1 },
+        "epcb2_path": { "type": ["string", "null"] },
+        "epcb2_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "step_export_path": {
+          "type": ["string", "null"],
+          "description": "Path to exported board+component STEP from pcb_ManufactureData.get3DFile()."
+        },
+        "idx_export_path": {
+          "type": ["string", "null"],
+          "description": "Path to exported IDXv4.5 XML from pcb_ManufactureData.getIdxFile()."
+        },
+        "extracted_at": { "type": "string", "format": "date-time" },
+        "lceda_cli_version": { "type": "string", "minLength": 1 },
+        "extraction_modes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["cli_api", "epcb2_disk", "idx_v45", "step_ocp"]
+          },
+          "description": "Data sources combined to produce this snapshot."
+        }
+      }
+    },
+    "coordinate_system": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin_mode", "origin_offset_mm", "z_datum", "handedness"],
+      "properties": {
+        "origin_mode": {
+          "type": "string",
+          "enum": ["pcb_bbox_min_corner", "pcb_native_origin", "primary_mounting_hole"],
+          "description": "Convention for (X=0, Y=0). Recommended default: pcb_bbox_min_corner."
+        },
+        "origin_offset_mm": {
+          "$ref": "#/$defs/point2d",
+          "description": "Offset [dx, dy] in mm from PCB native origin (converted from mil via *0.0254) to normalized origin."
+        },
+        "z_datum": {
+          "type": "string",
+          "enum": ["pcb_bottom_face_z0", "pcb_top_face_z0"],
+          "description": "Z=0 reference plane. Default pcb_bottom_face_z0 means PCB occupies [0, board.thickness_mm], top components have z >= thickness_mm, bottom components have z <= 0."
+        },
+        "handedness": {
+          "type": "string",
+          "const": "right_handed_z_up"
+        }
+      }
+    },
+    "board": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outline_mm",
+        "cutouts_mm",
+        "bbox_2d_mm",
+        "thickness_mm",
+        "thickness_source",
+        "layer_count",
+        "edge_panelization"
+      ],
+      "properties": {
+        "outline_mm": {
+          "$ref": "#/$defs/polygon2d",
+          "description": "Closed outer contour polygon in mm (CCW). Extracted from BOARD/layerId=11 POLY/LINE/ARC or IDX BOARD_AREA_RIGID."
+        },
+        "outline_arcs_mm": {
+          "type": "array",
+          "description": "Optional exact arc segments along the board outline (for rounded corners/fillets).",
+          "items": { "$ref": "#/$defs/arc2d" }
+        },
+        "cutouts_mm": {
+          "type": "array",
+          "description": "Internal board cutouts / milled slots (non-circular or non-mounting) in mm.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "polygon_mm", "source_primitive"],
+            "properties": {
+              "id": { "type": "string" },
+              "polygon_mm": { "$ref": "#/$defs/polygon2d" },
+              "source_primitive": {
+                "type": "string",
+                "enum": ["epcb2_poly_outline", "epcb2_fill_multi", "idx_milled_cutout"]
+              }
+            }
+          }
+        },
+        "bbox_2d_mm": {
+          "$ref": "#/$defs/bbox2d",
+          "description": "Axis-aligned 2D bounding box of board outline in mm."
+        },
+        "thickness_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10.0,
+          "description": "Total PCB thickness in mm (e.g., 1.600)."
+        },
+        "thickness_source": {
+          "type": "string",
+          "enum": ["pcb_stackup_api", "idx_layer_stackup", "d3_substrate_height", "default_1_6mm"]
+        },
+        "layer_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "copper_weight_oz": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "outer": { "type": "number", "exclusiveMinimum": 0 },
+            "inner": { "type": "number", "minimum": 0 }
+          }
+        },
+        "edge_panelization": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default_edge_type", "vcut_edges"],
+          "properties": {
+            "default_edge_type": {
+              "type": "string",
+              "enum": ["routed", "vcut", "stamp_hole"],
+              "description": "Determines B09 component-to-board-edge clearance threshold."
+            },
+            "vcut_edges": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": ["north", "south", "east", "west"]
+              },
+              "description": "Specific board edges using V-cut depanelization (requires larger B09 clearance)."
+            }
+          }
+        }
+      }
+    },
+    "mounting_holes": {
+      "type": "array",
+      "description": "Mounting holes, NPTH/PTH screw holes, and locating pin holes.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "center_mm",
+          "diameter_mm",
+          "plated",
+          "source_primitive",
+          "role"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "designator": { "type": ["string", "null"] },
+          "center_mm": { "$ref": "#/$defs/point2d" },
+          "diameter_mm": { "type": "number", "exclusiveMinimum": 0 },
+          "pad_outer_diameter_mm": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "description": "Copper annular ring / keepout diameter for screw head clearance."
+          },
+          "slot_length_mm": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "description": "Non-null if hole is an oval/slotted mounting hole."
+          },
+          "slot_angle_deg": { "type": ["number", "null"] },
+          "plated": { "type": "boolean" },
+          "source_primitive": {
+            "type": "string",
+            "enum": ["epcb2_pad", "epcb2_fill_multi", "idx_hole_npth", "idx_hole_pth"]
+          },
+          "role": {
+            "type": "string",
+            "enum": ["screw_mounting", "locating_pin_primary", "locating_pin_secondary", "tooling_hole", "unknown"]
+          },
+          "screw_spec": {
+            "type": ["string", "null"],
+            "description": "Optional inferred or annotated screw size (e.g., M2, M2.5, M3)."
+          },
+          "head_keepout_diameter_mm": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "description": "Required clearance diameter around hole center for screw head / boss."
+          }
+        }
+      }
+    },
+    "components": {
+      "type": "array",
+      "description": "All PCB components with multi-source 3D bounding box and thermal/mechanical metadata.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "primitive_id",
+          "designator",
+          "side",
+          "center_mm",
+          "rotation_deg",
+          "bbox_2d_mm",
+          "bbox_3d_mm",
+          "height_mm",
+          "height_source",
+          "is_connector",
+          "is_heat_source"
+        ],
+        "properties": {
+          "primitive_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "JLCEDA primitive ID (e.g., from IPCB_PrimitiveComponent.getState_PrimitiveId())."
+          },
+          "designator": { "type": "string", "minLength": 1 },
+          "name": { "type": ["string", "null"] },
+          "footprint_name": { "type": ["string", "null"] },
+          "lcsc_part": {
+            "type": ["string", "null"],
+            "pattern": "^C[0-9]+$",
+            "description": "LCSC / JLC Supplier Part number (e.g., C717591)."
+          },
+          "mounting_type": {
+            "type": "string",
+            "enum": ["smd", "tht", "hybrid", "unknown"]
+          },
+          "side": {
+            "type": "string",
+            "enum": ["top", "bottom"],
+            "description": "Mapped from JLCEDA layerId 1=top, 2=bottom."
+          },
+          "center_mm": { "$ref": "#/$defs/point2d" },
+          "rotation_deg": { "type": "number" },
+          "bbox_2d_mm": {
+            "$ref": "#/$defs/bbox2d",
+            "description": "2D courtyard/primitive bounding box in mm (from getPrimitivesBBox() * 0.0254)."
+          },
+          "bbox_3d_mm": {
+            "$ref": "#/$defs/bbox3d",
+            "description": "World-space 3D axis-aligned bounding box [xmin, ymin, zmin, xmax, ymax, zmax] in mm relative to coordinate_system."
+          },
+          "height_mm": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seated component body height above its mounting PCB surface in mm."
+          },
+          "height_source": {
+            "type": "string",
+            "enum": ["step_bbox", "property", "transform_size_z", "title_regex", "estimated"],
+            "description": "Provenance of height_mm and bbox_3d_mm Z extents. P1 proved .epcb2 lacks model3DBBox; step_bbox is Level-1 truth."
+          },
+          "model_3d": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "uuid": { "type": ["string", "null"] },
+              "library_uuid": { "type": ["string", "null"] },
+              "name": { "type": ["string", "null"] },
+              "title": { "type": ["string", "null"] },
+              "step_product_name": { "type": ["string", "null"] }
+            }
+          },
+          "is_connector": { "type": "boolean" },
+          "is_heat_source": { "type": "boolean" },
+          "is_user_interface": {
+            "type": "boolean",
+            "description": "True for tactile switches, LEDs, displays, buzzers, or test buttons interacting with shell."
+          },
+          "movable_in_optimization": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether solver is allowed to propose relocating this component in Level-2 writeback."
+          },
+          "thermal": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "power_w": { "type": "number", "minimum": 0 },
+              "t_j_max_c": { "type": ["number", "null"], "description": "Max junction temperature (°C)." },
+              "t_op_max_c": { "type": ["number", "null"], "description": "Max operating ambient/case temperature (°C), e.g., parsed from Operating Temperature." },
+              "r_th_jc_k_per_w": { "type": ["number", "null"], "minimum": 0 },
+              "r_th_jb_k_per_w": { "type": ["number", "null"], "minimum": 0 },
+              "r_th_ja_k_per_w": { "type": ["number", "null"], "minimum": 0 },
+              "package_top_area_mm2": { "type": ["number", "null"], "minimum": 0 },
+              "thermal_source": {
+                "type": "string",
+                "enum": ["user_config", "datasheet_db", "component_property", "estimated"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "connectors": {
+      "type": "array",
+      "description": "External-facing connectors requiring enclosure cutouts, plug clearance, and tolerance stackup.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "designator",
+          "connector_type",
+          "access_face",
+          "mating_direction",
+          "body_bbox_3d_mm",
+          "cutout_profile_mm",
+          "protrusion_past_board_edge_mm"
+        ],
+        "properties": {
+          "designator": { "type": "string", "minLength": 1 },
+          "primitive_id": { "type": ["string", "null"] },
+          "connector_type": {
+            "type": "string",
+            "enum": [
+              "usb_c",
+              "usb_micro",
+              "usb_a",
+              "rj45",
+              "dc_barrel",
+              "xt30_xt60",
+              "terminal_block",
+              "can_db9",
+              "can_xh_gh",
+              "sma_rf",
+              "sd_slot",
+              "pin_header",
+              "other"
+            ]
+          },
+          "access_face": {
+            "type": "string",
+            "enum": ["north", "south", "east", "west", "top", "bottom"],
+            "description": "Enclosure wall face where the cutout is placed."
+          },
+          "mating_direction": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": { "type": "number", "minimum": -1, "maximum": 1 },
+            "description": "Unit vector [ux, uy, uz] pointing outward in the plug insertion/withdrawal axis."
+          },
+          "body_bbox_3d_mm": { "$ref": "#/$defs/bbox3d" },
+          "cutout_profile_mm": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["shape", "width_mm", "height_mm", "center_on_face_mm"],
+            "properties": {
+              "shape": { "type": "string", "enum": ["rect", "rounded_rect", "circle", "stadium"] },
+              "width_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "height_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "corner_radius_mm": { "type": "number", "minimum": 0 },
+              "center_on_face_mm": {
+                "$ref": "#/$defs/point2d",
+                "description": "2D center [u, z] on the target enclosure wall (u along wall tangent, z in global Z)."
+              }
+            }
+          },
+          "plug_overmold_clearance_mm": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "description": "Optional mating cable overmold envelope beyond the connector receptacle.",
+            "properties": {
+              "width_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "height_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "reach_depth_mm": { "type": "number", "minimum": 0 }
+            }
+          },
+          "protrusion_past_board_edge_mm": {
+            "type": "number",
+            "description": "Positive if connector overhangs beyond PCB edge; negative if recessed inside PCB edge."
+          },
+          "conn_half_width_tol_mm": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0.10,
+            "description": "Manufacturer half-width tolerance Δ_conn (mm) for C01 stackup."
+          }
+        }
+      }
+    },
+    "keepout_regions": {
+      "type": "array",
+      "description": "Existing PCB REGION keepouts and height-limit zones (mapped from REGION + ERuleType.HEIGHT).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["region_id", "layer_id", "side", "rule_types", "polygon_mm"],
+        "properties": {
+          "region_id": { "type": "string", "minLength": 1 },
+          "name": { "type": ["string", "null"] },
+          "layer_id": { "type": "integer", "description": "JLCEDA layerId (1=Top, 2=Bottom, 12=Multi)." },
+          "side": { "type": "string", "enum": ["top", "bottom", "both"] },
+          "rule_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "NO_COMPONENTS",
+                "NO_WIRES",
+                "NO_FILLS",
+                "NO_POURS",
+                "NO_INNER_ELECTRICAL_LAYERS",
+                "FOLLOW_REGION_RULE"
+              ]
+            },
+            "description": "Mapped from EPCB_PrimitiveRegionRuleType (2,5,6,7,8,9)."
+          },
+          "max_height_mm": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "description": "Bound ERuleType.HEIGHT maxHeight in mm (null if no height rule bound)."
+          },
+          "polygon_mm": { "$ref": "#/$defs/polygon2d" },
+          "holes_mm": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/polygon2d" }
+          }
+        }
+      }
+    },
+    "routing_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["is_routed", "track_count", "via_count", "pour_count", "initial_drc_error_count"],
+      "description": "Determines safe writeback tier (Level 1 vs Level 2 placement/rip-up) per 01_interfaces_and_rules.md Section 2.",
+      "properties": {
+        "is_routed": { "type": "boolean" },
+        "track_count": { "type": "integer", "minimum": 0 },
+        "via_count": { "type": "integer", "minimum": 0 },
+        "pour_count": { "type": "integer", "minimum": 0 },
+        "initial_drc_error_count": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Baseline error count from eda.pcb_Drc.checkDetailed({ includeGroups: true })."
+        },
+        "high_current_nets": {
+          "type": "array",
+          "description": "Optional annotated/detected high-current nets for E06 trace ampacity verification.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["net_name", "current_a", "min_trace_width_mm", "copper_oz", "is_external_layer"],
+            "properties": {
+              "net_name": { "type": "string" },
+              "current_a": { "type": "number", "exclusiveMinimum": 0 },
+              "min_trace_width_mm": { "type": "number", "exclusiveMinimum": 0 },
+              "copper_oz": { "type": "number", "exclusiveMinimum": 0 },
+              "is_external_layer": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "extraction_warnings": {
+      "type": "array",
+      "description": "Non-fatal extraction diagnostics (e.g., components falling back to estimated height, lenient format validate warnings).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "severity", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "severity": { "type": "string", "enum": ["info", "warning", "error"] },
+          "entity_id": { "type": ["string", "null"] },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "point2d": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number" },
+      "description": "[x_mm, y_mm]"
+    },
+    "polygon2d": {
+      "type": "array",
+      "minItems": 3,
+      "items": { "$ref": "#/$defs/point2d" },
+      "description": "Ordered 2D vertices [[x0, y0], [x1, y1], ...] in mm; closing vertex optional or identical to first."
+    },
+    "arc2d": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_mm", "end_mm", "center_mm", "radius_mm", "ccw"],
+      "properties": {
+        "start_mm": { "$ref": "#/$defs/point2d" },
+        "end_mm": { "$ref": "#/$defs/point2d" },
+        "center_mm": { "$ref": "#/$defs/point2d" },
+        "radius_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "ccw": { "type": "boolean" }
+      }
+    },
+    "bbox2d": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xmin", "ymin", "xmax", "ymax"],
+      "properties": {
+        "xmin": { "type": "number" },
+        "ymin": { "type": "number" },
+        "xmax": { "type": "number" },
+        "ymax": { "type": "number" }
+      }
+    },
+    "bbox3d": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xmin", "ymin", "zmin", "xmax", "ymax", "zmax"],
+      "properties": {
+        "xmin": { "type": "number" },
+        "ymin": { "type": "number" },
+        "zmin": { "type": "number" },
+        "xmax": { "type": "number" },
+        "ymax": { "type": "number" },
+        "zmax": { "type": "number" }
+      }
+    }
+  }
+}
