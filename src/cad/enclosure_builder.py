@@ -1,4 +1,4 @@
-"""Parametric build123d enclosure generator and process-aware CAD exporter.
+"""Parametric build123d enclosure generator and atomic process-aware CAD exporter.
 
 Coordinate system (docs/04_sw_preferences.md):
 - XY origin: PCB 2D bounding box center (0, 0)
@@ -8,6 +8,8 @@ Coordinate system (docs/04_sw_preferences.md):
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -19,11 +21,14 @@ from build123d import (
     Box,
     Compound,
     Cylinder,
+    Face,
     Location,
+    Polygon as BdPolygon,
     Rotation,
     Solid,
     export_step,
     export_stl,
+    extrude,
     fillet,
 )
 
@@ -72,7 +77,6 @@ def _cutout_prism(
         z_pos = outer_z_max if face == "top" else outer_z_min
         return Cylinder(r, depth).move(Location((u, z, z_pos)))
 
-    # Build prism in local (X=width, Y=height, Z=depth) then orient to target wall
     prism = Box(cw, ch, depth)
     eff_r = (min(cw, ch) * 0.49) if shape == "stadium" else min(cr, cw * 0.35, ch * 0.35)
     if shape in {"rounded_rect", "stadium"} and eff_r > 0.05:
@@ -95,7 +99,7 @@ def _build_pcb_assembly(
     board_features: dict[str, Any],
     shell_spec: dict[str, Any],
 ) -> tuple[Solid, Compound]:
-    """Build PCB substrate solid and full PCB+components compound in CAD centered coordinates."""
+    """Build PCB substrate solid (with cutouts & mounting holes) and component bounding compound."""
     enc = shell_spec["enclosure"]
     shift_x, shift_y = shell_spec["cad_origin_policy"]["pcb_center_shift_mm"]
     bw = float(enc["board_width_mm"])
@@ -103,6 +107,19 @@ def _build_pcb_assembly(
     bt = float(enc["board_thickness_mm"])
 
     pcb_plate: Any = Box(bw, bh, bt, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+    # Subtract internal board cutouts if extracted
+    for cutout in board_features["board"].get("cutouts_mm", []):
+        pts = [(float(p[0]) + shift_x, float(p[1]) + shift_y) for p in cutout.get("polygon_mm", [])]
+        if len(pts) >= 3:
+            try:
+                cut_face = Face(BdPolygon(*pts, align=None))
+                cut_solid = extrude(cut_face, amount=bt + 2.0).move(Location((0.0, 0.0, -1.0)))
+                pcb_plate = pcb_plate - cut_solid
+            except Exception:
+                pass
+
+    # Drill mounting holes
     for h in board_features.get("mounting_holes", []):
         hx = float(h["center_mm"][0]) + shift_x
         hy = float(h["center_mm"][1]) + shift_y
@@ -136,7 +153,7 @@ def build_enclosure_cad(
     board_features_path: Path | None = None,
     shell_spec_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Generate lower/upper shells and assembly STEP/STL, returning run_manifest dict."""
+    """Generate lower/upper shells and assembly STEP/STL atomically, returning run_manifest dict."""
     validate_against_schema(board_features, "board_features.schema.json")
     validate_against_schema(shell_spec, "shell_spec.schema.json")
 
@@ -165,6 +182,7 @@ def build_enclosure_cad(
     lip_tip_gap = float(lip["lip_axial_tip_gap_mm"])
     inner_lip_t = float(lip["inner_lip_thickness_mm"])
 
+    staging_dir = Path(tempfile.mkdtemp(prefix=".mecheda_stage_", dir=str(out_dir)))
     try:
         # 1. Lower shell body
         lower_h = parting_z - outer_z_min
@@ -172,7 +190,6 @@ def build_enclosure_cad(
         lower_cav = _rounded_box(inner_w, inner_l, parting_z - inner_z_min + 1.0, r_inner, inner_z_min)
         lower = lower - lower_cav
 
-        # Lower male stepped inner lip
         male_lip_h = max(0.4, lip_h - lip_tip_gap)
         male_outer_w = inner_w + 2.0 * inner_lip_t
         male_outer_l = inner_l + 2.0 * inner_lip_t
@@ -180,13 +197,28 @@ def build_enclosure_cad(
         male_lip_hole = _rounded_box(inner_w, inner_l, male_lip_h + 0.2, r_inner, parting_z - 0.1)
         lower = lower + (male_lip - male_lip_hole)
 
+        # Optional external mounting flanges (goal == "flange_mount")
+        flange = shell_spec.get("flange_mount")
+        if isinstance(flange, dict) and flange.get("enabled"):
+            ear_w = float(flange["ear_width_mm"])
+            ear_l = float(flange["ear_length_mm"])
+            ear_t = float(flange["ear_thickness_mm"])
+            ear_hole_r = float(flange["hole_diameter_mm"]) / 2.0
+            for sign in (-1.0, 1.0):
+                ear_x = sign * (outer_w / 2.0 + ear_w / 2.0 - 1.0)
+                ear = _rounded_box(ear_w + 2.0, ear_l, ear_t, 2.0, outer_z_min).move(Location((ear_x, 0.0, 0.0)))
+                hole_x = sign * (outer_w / 2.0 + ear_w / 2.0)
+                hole = Cylinder(ear_hole_r, ear_t + 2.0, align=(Align.CENTER, Align.CENTER, Align.MIN)).move(
+                    Location((hole_x, 0.0, outer_z_min - 1.0))
+                )
+                lower = lower + (ear - hole)
+
         # 2. Upper shell body
         upper_h = outer_z_max - parting_z
         upper: Any = _rounded_box(outer_w, outer_l, upper_h, r_outer, parting_z)
         upper_cav = _rounded_box(inner_w, inner_l, inner_z_max - parting_z + 1.0, r_inner, parting_z - 1.0)
         upper = upper - upper_cav
 
-        # Upper female stepped groove
         groove_w = inner_w + 2.0 * (inner_lip_t + lip_clr)
         groove_l = inner_l + 2.0 * (inner_lip_t + lip_clr)
         female_groove = _rounded_box(
@@ -194,7 +226,21 @@ def build_enclosure_cad(
         )
         upper = upper - female_groove
 
-        # 3. Screw bosses & root stiffening ribs (docs/04_sw_preferences.md Section 4.3)
+        # Optional cooling vent slots on upper roof (goal == "thermal_coupled")
+        th_sol = shell_spec.get("thermal_solution")
+        if isinstance(th_sol, dict) and int(th_sol.get("vent_slot_count") or 0) > 0:
+            v_cnt = int(th_sol["vent_slot_count"])
+            v_w = float(th_sol.get("vent_slot_width_mm") or 2.0)
+            v_rib = float(th_sol.get("vent_rib_width_mm") or 2.0)
+            pitch = v_w + v_rib
+            slot_len = min(inner_l * 0.45, max(8.0, inner_l - 16.0))
+            start_x = -0.5 * (v_cnt - 1) * pitch
+            for idx in range(v_cnt):
+                sx = start_x + idx * pitch
+                slot = Box(v_w, slot_len, t_wall + 4.0).move(Location((sx, 0.0, outer_z_max - t_wall / 2.0)))
+                upper = upper - slot
+
+        # 3. Screw bosses & root stiffening ribs
         bosses = shell_spec["fastening"]["screw_bosses"]
         board_t = float(enc["board_thickness_mm"])
         upper_cav_clip = _rounded_box(inner_w, inner_l, inner_z_max - board_t, r_inner, board_t)
@@ -204,7 +250,6 @@ def build_enclosure_cad(
             rib_cnt = int(boss.get("rib_count", 0))
             rib_t = float(boss.get("rib_thickness_mm", 1.0))
 
-            # Lower standoff from inner_z_min to z=0.0
             lower_boss_h = 0.0 - inner_z_min
             if lower_boss_h > 0.2:
                 standoff = Cylinder(
@@ -231,7 +276,6 @@ def build_enclosure_cad(
                 ).move(Location((bx, by, outer_z_min - 0.1)))
                 lower = lower - cbore_cyl
 
-            # Upper screw boss from z=board_t to inner_z_max
             upper_boss_h = inner_z_max - board_t
             if upper_boss_h > 0.5:
                 u_od = float(boss["upper_od_mm"])
@@ -242,24 +286,16 @@ def build_enclosure_cad(
                 ).move(Location((bx, by, board_t)))
                 upper = upper + u_boss
 
-                # 4 cruciform root stiffening ribs near upper ceiling (leaving >= 50% clearance above PCB)
                 if rib_cnt >= 4 and upper_boss_h > 3.0 and rib_t >= 0.5:
                     rib_h = min(upper_boss_h * 0.45, max(1.0, upper_boss_h - 2.0))
                     rib_span = u_od + 2.4
-                    rib_x = Box(
-                        rib_span,
-                        rib_t,
-                        rib_h,
-                        align=(Align.CENTER, Align.CENTER, Align.MAX),
-                    ).move(Location((bx, by, inner_z_max)))
-                    rib_y = Box(
-                        rib_t,
-                        rib_span,
-                        rib_h,
-                        align=(Align.CENTER, Align.CENTER, Align.MAX),
-                    ).move(Location((bx, by, inner_z_max)))
-                    ribs_clipped = (rib_x + rib_y) & upper_cav_clip
-                    upper = upper + ribs_clipped
+                    rib_x = Box(rib_span, rib_t, rib_h, align=(Align.CENTER, Align.CENTER, Align.MAX)).move(
+                        Location((bx, by, inner_z_max))
+                    )
+                    rib_y = Box(rib_t, rib_span, rib_h, align=(Align.CENTER, Align.CENTER, Align.MAX)).move(
+                        Location((bx, by, inner_z_max))
+                    )
+                    upper = upper + ((rib_x + rib_y) & upper_cav_clip)
 
                 pilot_depth = max(0.5, upper_boss_h - 0.5)
                 u_pilot = Cylinder(
@@ -275,7 +311,6 @@ def build_enclosure_cad(
             lower = lower - prism
             upper = upper - prism
 
-        # Ensure single-solid integrity (A17)
         lower_solids = list(lower.solids())
         upper_solids = list(upper.solids())
         if len(lower_solids) != 1 or len(upper_solids) != 1:
@@ -293,53 +328,48 @@ def build_enclosure_cad(
         lower_solid.label = "lower_shell"
         upper_solid.label = "upper_shell"
 
-        # 5. PCB assembly solid for B-rep verification & STEP export
+        # 5. PCB assembly solid & full assembly STEP
         _, pcb_compound = _build_pcb_assembly(board_features, shell_spec)
         assembly = Compound(children=[lower_solid, upper_solid, pcb_compound])
         assembly.label = "assembly_check"
 
-        # 6. Export process-appropriate artifacts + B-rep parts for verifier
-        artifacts: dict[str, dict[str, Any]] = {}
+        # 6. Export into staging directory first (atomic commit to out_dir on success)
+        staged_files: list[tuple[str, Path, float, int | None]] = []
         lin_defl = 0.02
         ang_defl = 0.1
 
-        lower_step = out_dir / "lower_shell.step"
-        upper_step = out_dir / "upper_shell.step"
-        pcb_step = out_dir / "pcb_assembly.step"
-        asm_step = out_dir / "assembly_check.step"
-
-        export_step(lower_solid, str(lower_step))
-        export_step(upper_solid, str(upper_step))
-        export_step(pcb_compound, str(pcb_step))
-        export_step(assembly, str(asm_step))
-
-        for key, p, vol in (
-            ("lower_shell.step", lower_step, float(lower_solid.volume)),
-            ("upper_shell.step", upper_step, float(upper_solid.volume)),
-            ("pcb_assembly.step", pcb_step, float(pcb_compound.volume)),
-            ("assembly_check.step", asm_step, float(assembly.volume)),
+        for name, shape, vol in (
+            ("lower_shell.step", lower_solid, float(lower_solid.volume)),
+            ("upper_shell.step", upper_solid, float(upper_solid.volume)),
+            ("pcb_assembly.step", pcb_compound, float(pcb_compound.volume)),
+            ("assembly_check.step", assembly, float(assembly.volume)),
         ):
-            artifacts[key] = {
-                "path": str(p),
-                "sha256": sha256_file(p),
-                "brep_volume_mm3": round(vol, 4),
-            }
+            sp = staging_dir / name
+            export_step(shape, str(sp))
+            staged_files.append((name, sp, vol, None))
 
         if export_policy.get("require_separate_single_body_stl"):
-            lower_stl = out_dir / "lower_shell.stl"
-            upper_stl = out_dir / "upper_shell.stl"
-            export_stl(lower_solid, str(lower_stl), tolerance=lin_defl, angular_tolerance=ang_defl)
-            export_stl(upper_solid, str(upper_stl), tolerance=lin_defl, angular_tolerance=ang_defl)
-            for key, p, vol in (
-                ("lower_shell.stl", lower_stl, float(lower_solid.volume)),
-                ("upper_shell.stl", upper_stl, float(upper_solid.volume)),
+            for name, shape, vol in (
+                ("lower_shell.stl", lower_solid, float(lower_solid.volume)),
+                ("upper_shell.stl", upper_solid, float(upper_solid.volume)),
             ):
-                artifacts[key] = {
-                    "path": str(p),
-                    "sha256": sha256_file(p),
-                    "brep_volume_mm3": round(vol, 4),
-                    "solids_count": 1,
-                }
+                sp = staging_dir / name
+                export_stl(shape, str(sp), tolerance=lin_defl, angular_tolerance=ang_defl)
+                staged_files.append((name, sp, vol, 1))
+
+        # Commit staged files atomically into out_dir
+        artifacts: dict[str, dict[str, Any]] = {}
+        for name, sp, vol, scnt in staged_files:
+            final_path = out_dir / name
+            sp.replace(final_path)
+            entry: dict[str, Any] = {
+                "path": str(final_path),
+                "sha256": sha256_file(final_path),
+                "brep_volume_mm3": round(vol, 4),
+            }
+            if scnt is not None:
+                entry["solids_count"] = scnt
+            artifacts[name] = entry
 
         manifest: dict[str, Any] = {
             "schema_version": "1.0.0",
@@ -371,8 +401,9 @@ def build_enclosure_cad(
             "artifacts": artifacts,
         }
 
-        manifest_path = out_dir / "run_manifest.json"
-        manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp_manifest = staging_dir / "run_manifest.json"
+        tmp_manifest.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        tmp_manifest.replace(out_dir / "run_manifest.json")
         return manifest
     except MechEDAError:
         raise
@@ -382,3 +413,6 @@ def build_enclosure_cad(
             f"build123d CAD generation or export failed: {exc}",
             details={"process": process, "error": str(exc)},
         ) from exc
+    finally:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)

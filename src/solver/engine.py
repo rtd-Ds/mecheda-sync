@@ -112,7 +112,7 @@ def solve_enclosure(
     override: dict[str, Any] | None = None,
     source_board_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Deterministically solve enclosure geometry, lip, bosses, cutouts, and thermal spec."""
+    """Deterministically solve enclosure geometry, lip, bosses, cutouts, flange, and thermal spec."""
     validate_against_schema(board_features, "board_features.schema.json")
     constraints = load_constraints()
 
@@ -143,7 +143,6 @@ def solve_enclosure(
     geometry_mode = board_features["source"].get("geometry_mode", "exact")
     compact_mode = goal == "compact"
 
-    # Datum mode selection
     holes = board_features.get("mounting_holes", [])
     screw_holes = [h for h in holes if h.get("role") in {"screw_mounting", "unknown"}]
     pin_holes = [h for h in holes if h.get("role") in {"locating_pin_primary", "locating_pin_secondary"}]
@@ -167,7 +166,6 @@ def solve_enclosure(
     components = board_features.get("components", [])
     conn_overrides = {c["designator"]: c for c in applied_overrides.get("connectors", [])}
 
-    # Determine active cutout designators so non-cutout components stay safely inside inner cavity
     active_cutout_des: set[str] = set()
     for conn in board_features.get("connectors", []):
         des = conn["designator"]
@@ -197,7 +195,6 @@ def solve_enclosure(
     span_w = 2.0 * env_half_x
     span_l = 2.0 * env_half_y
 
-    # Clearances per docs/04_sw_preferences.md & C04/C05
     if datum_mode == "board_edge_slot":
         pcb_xy = 0.20
     else:
@@ -230,7 +227,6 @@ def solve_enclosure(
             details={"rule_id": "A02", "t_wall": t_wall, "min_mm": t_wall_min},
         )
 
-    # Compact -20% outer envelope volume feasibility gate (SKILL.md Section 1.1)
     std_vol = _compute_standard_outer_volume(
         span_w, span_l, board_t, max_top_z, max_bot_z, has_tht, process, datum_mode
     )
@@ -242,7 +238,6 @@ def solve_enclosure(
 
         cur_vol = _vol(t_wall, bot_z)
         if (std_vol - cur_vol) / std_vol < 0.20 - 1e-9:
-            # Try stepping down to hard process/clearance floor (A01/A02 wall_min, C04 bot_z floor)
             bot_z_floor = max(0.50, tht_reserve)
             floor_vol = _vol(t_wall_min, bot_z_floor)
             max_red_pct = ((std_vol - floor_vol) / std_vol) * 100.0
@@ -266,7 +261,6 @@ def solve_enclosure(
             t_wall = t_wall_min
             bot_z = bot_z_floor
 
-    # Split lip geometry with A17 local rim thickening protection
     lip_height = 1.2
     lip_clearance = float(profile["mating_clearance_min_mm"])
     lip_axial_gap = 0.25
@@ -299,7 +293,6 @@ def solve_enclosure(
     parting_z = board_t
     outer_volume = outer_w * outer_l * outer_h
 
-    # Screw bosses (SW preferences; suppress ribs if components sit closer than boss_od/2 + 2.5mm)
     screw_bosses: list[dict[str, Any]] = []
     max_delta_float = 0.125
     if screw_holes:
@@ -394,7 +387,11 @@ def solve_enclosure(
     th_override = applied_overrides.get("thermal", {})
     heat_sources: list[dict[str, Any]] = []
     if th_override.get("power_sources"):
-        heat_sources = list(th_override["power_sources"])
+        for ps in th_override["power_sources"]:
+            item = dict(ps)
+            if "t_j_max_c" not in item and "max_junction_temp_c" in th_override:
+                item["t_j_max_c"] = th_override["max_junction_temp_c"]
+            heat_sources.append(item)
     else:
         for comp in components:
             if comp.get("is_heat_source") and comp.get("thermal"):
@@ -405,26 +402,65 @@ def solve_enclosure(
                         "power_w": th.get("power_w", 0.0),
                         "r_jc_k_w": th.get("r_th_jc_k_per_w") or 5.0,
                         "t_j_max_c": th.get("t_j_max_c") or 125.0,
+                        "t_op_max_c": th.get("t_op_max_c") or 85.0,
                         "package_top_area_mm2": th.get("package_top_area_mm2") or 100.0,
                     }
                 )
 
     thermal_solution = None
     if goal == "thermal_coupled" or heat_sources:
+        tim_free = float(th_override.get("tim_free_thickness_mm", 1.5))
         th_res = solve_thermal_network(
             process=process,
             sources=heat_sources,
             ambient_temp_c=float(th_override.get("ambient_temp_c", 25.0)),
             shell_thickness_mm=t_wall,
             tim_k_w_mk=float(th_override.get("tim_conductivity_w_mk", 3.0)),
-            tim_free_thickness_mm=float(th_override.get("tim_free_thickness_mm", 1.5)),
-            tim_compressed_thickness_mm=float(th_override.get("tim_free_thickness_mm", 1.5)) * 0.75,
+            tim_free_thickness_mm=tim_free,
+            tim_compressed_thickness_mm=tim_free * 0.75,
         )
+        vent_count = 4 if goal == "thermal_coupled" else 0
         thermal_solution = {
-            "enabled": th_res["enabled"],
+            "enabled": th_res["enabled"] or (goal == "thermal_coupled"),
             "ambient_temp_c": th_res["ambient_temp_c"],
-            "max_shell_surface_temp_c": th_res["max_shell_surface_temp_c"],
+            "total_power_w": th_res["total_power_w"],
+            "max_shell_surface_temp_c": (
+                th_res["max_shell_surface_temp_c"]
+                if th_res["max_shell_surface_temp_c"] is not None
+                else th_res["ambient_temp_c"]
+            ),
+            "d01_verdict": th_res["d01_verdict"],
+            "d02_verdict": th_res["d02_verdict"],
+            "vent_slot_width_mm": 2.0 if vent_count > 0 else None,
+            "vent_rib_width_mm": 2.0 if vent_count > 0 else None,
+            "vent_slot_count": vent_count,
             "sources": th_res["sources"],
+        }
+        if th_res["d01_verdict"] == "fail" or th_res["d02_verdict"] == "fail":
+            warnings.append(
+                {
+                    "code": "WARN_THERMAL_LIMIT_EXCEEDED",
+                    "severity": "warning",
+                    "message": (
+                        f"Thermal network check failed (D01={th_res['d01_verdict']}, D02={th_res['d02_verdict']}, "
+                        f"T_shell_outer={th_res['max_shell_surface_temp_c']}C)."
+                    ),
+                    "details": {
+                        "d01_verdict": th_res["d01_verdict"],
+                        "d02_verdict": th_res["d02_verdict"],
+                        "max_shell_surface_temp_c": th_res["max_shell_surface_temp_c"],
+                    },
+                }
+            )
+
+    flange_mount = None
+    if goal == "flange_mount":
+        flange_mount = {
+            "enabled": True,
+            "ear_width_mm": 10.0,
+            "ear_length_mm": min(16.0, max(10.0, outer_l * 0.35)),
+            "ear_thickness_mm": max(t_wall, 2.5),
+            "hole_diameter_mm": 3.4,
         }
 
     spec: dict[str, Any] = {
@@ -509,9 +545,13 @@ def solve_enclosure(
             "G0_wc_mm": stackup["G0_wc_mm"],
             "G0_rss_mm": stackup["G0_rss_mm"],
             "selected_half_clearance_mm": stackup["selected_half_clearance_mm"],
+            "threshold_mm": stackup["threshold_mm"],
+            "gap_mm": stackup["gap_mm"],
+            "verdict": stackup["verdict"],
         },
         "cutouts": cutouts,
         "thermal_solution": thermal_solution,
+        "flange_mount": flange_mount,
         "applied_overrides": applied_overrides,
         "solver_warnings": warnings,
     }

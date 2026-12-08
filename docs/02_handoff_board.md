@@ -168,3 +168,15 @@
   - 当前 `extract` 默认走离线 `.epcb2` 磁盘模式（未自动调用 `lceda-pro` 导出 STEP 获取 `step_bbox` 一级真值），可在 P7 补充可选 `--live-cli` 模式以消除 `WARN_HEIGHT_FALLBACK_ESTIMATED` 并在 `writeback` 中串联实机 `pcb_Drc.checkDetailed()` 差分；
   - `src/mcp` 标准 MCP Server 与三大工程案例（`compact -20%`、`BLDC_Controller` 散热耦合、车载 CAN 法兰）将在 P7 展开。
 - **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`**（代码实现）配合 **`Claude Sonnet 5.5 (Medium)`**（交叉 Review）引用 `@AGENTS.md`、`@docs/02_handoff_board.md` 与 `@docs/00_proposal.md` 推进 **P7（三大独立工程案例 + 异常拦截证据集 + `src/mcp` 标准 MCP Server 封装）**。
+
+### [2026-12-08 08:44] P6.2 外部红队 29 项盲审缺陷全量闭环
+- **使用模型**：Gemini 4 Neon (Medium)
+- **修改文件**：`docs/schemas/{shell_spec,rule_check_report}.schema.json`、`SKILL.md`、`src/solver/{rules,formulas,engine}.py`、`src/eda/{epcb2_parser,writeback}.py`、`src/cad/{enclosure_builder,verifier}.py`、`src/cli.py`、`tests/{test_solver_formulas,test_redteam_regressions}.py`、`docs/02_handoff_board.md`
+- **完成内容**：
+  - 逐条清零外部红队指出的全部 29 项阻断/高危/收口缺陷：
+    1. **回写与提取安全（#1–#4, #23–#25）**：损坏 `.epcb2` 行立即抛 `ERR_INVALID_OR_MISSING_OUTLINE`（严禁静默跳过）；多板（`board_count > 1`）与 FPC 基材立即抛 `ERR_UNSUPPORTED_BOARD_GEOMETRY`；Level 1 写入真实数值 `RULE (HEIGHT)` + `RULE_SELECTOR`；Level 2 支持真实 `COMPONENT` 坐标迁移与局部铜线拆线（无 `--moves` 拒绝假回写）；回写前校核 `shell_spec` Schema 与 `.eprj3` 血缘并透传 `envelope_box`；非破坏性 `.bak` 备份；`--skip-cli-verify` 显式标 `committed_unverified`。
+    2. **几何、流形与三方实测（#6–#9, #12–#14, #26）**：`verifier` 直接重载校验权威 `assembly_check.step` 体积一致性；空实体/零体积实体在 `C03` 中强制报错；`A17` STL 校验升级为严格 2-流形（每无向边恰 2 个反向半边，拦截重复三角形）；`E09` 从 `pcb_assembly.step` 圆柱面真实测量安装孔距消除自比较；`A04/A05` 真实测量 B-rep 侧壁拔模角（直壁如实判 `fail`，`A15/A20` 标 `undetermined`）；`build-cad` 实装 `flange_mount` 外延法兰、`thermal_coupled` 散热格栅、板内挖槽及临时目录原子导出。
+    3. **公式、热耦合与复合规则（#5, #10–#11, #15–#22, #27–#29）**：`C01` 强制 `G_safety >= 0.20` 并在 `verifier` 真实校核；多热源共享壳体对流节点（双 0.5W 共同壳温精确 `65°C`）且 `D01` 同时校核 `T_j` 与 `T_case`、保存单器件限值；`override` 强制 `designator`/`power_w` 必填；全局拒绝 `NaN`/`Inf` 与 `A19` 越界应变/溢出；`B02/B09` 不再降级放行；补齐 `C04`（顶+底）、`B09`（`vcut_edges`）、`C06`（可达深度）、`D03`（全部热垫+格栅）、`E02`（温裕+功率降额）与 `E07` 报告自审（`unit` 枚举锁定）；同步更新 `SKILL.md` 并新增 [test_redteam_regressions.py](file:///e:/嘉立创比赛/mecheda-sync/tests/test_redteam_regressions.py)，`pytest` **32/32 全绿**。
+- **遗留问题 / 风险**：
+  - 注塑工艺的斜壁拔模特征与 Z 轴射线倒扣分析器（`A04/A05/A15/A20`）目前如实报告 `fail/undetermined`，后续按需在 P7 扩展或保持 `3d_print_resin / 3d_print_nylon / cnc_alu` 为主力交付工艺。
+- **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`** 引用 `@AGENTS.md`、`@docs/02_handoff_board.md` 与 `@docs/00_proposal.md` 正式进入 **P7（三大独立工程案例 + 异常拦截证据集 + `src/mcp` 标准 MCP Server 封装）**。

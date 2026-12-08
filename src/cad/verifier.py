@@ -1,8 +1,7 @@
-"""Exact B-rep 3D interference verifier, STL A17 topology auditor, and 29-rule evaluator."""
+"""Exact B-rep 3D interference verifier, STL 2-manifold auditor, and 29-rule evaluator."""
 
 from __future__ import annotations
 
-import json
 import math
 import struct
 from collections import Counter
@@ -10,24 +9,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from build123d import import_step
+from build123d import GeomType, import_step
 from shapely.geometry import Point, Polygon, box as shapely_box
 
 from mecheda.errors import ErrorCode, MechEDAError, WarningCode
 from mecheda.solver.formulas import (
     audit_unit_consistency,
     check_snap_fit_deflection,
-    check_thermal_pad_compression,
     check_trace_ampacity_ipc2152,
 )
-from mecheda.solver.rules import load_constraints, sha256_file, validate_against_schema
+from mecheda.solver.rules import load_constraints, load_json_strict, sha256_file, validate_against_schema
 
 INTERFERENCE_EPS_MM3 = 1e-6
 E09_TOL_MM = 0.01
 
 
 def _analyze_stl_topology(stl_path: Path) -> dict[str, Any]:
-    """Analyze binary/ASCII STL mesh: triangle count, signed volume, watertightness, and connected solids."""
+    """Analyze binary/ASCII STL mesh for true 2-manifold watertightness, volume, and connected shells."""
     raw = stl_path.read_bytes()
     triangles: list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]] = []
 
@@ -61,10 +59,10 @@ def _analyze_stl_topology(stl_path: Path) -> dict[str, Any]:
             "volume_mm3": 0.0,
             "is_watertight": False,
             "boundary_edges": -1,
+            "non_manifold_edges": -1,
             "connected_solids": 0,
         }
 
-    # Quantize vertex coordinates to 1e-4 mm grid for topological welding
     vert_id: dict[tuple[int, int, int], int] = {}
 
     def _vid(pt: tuple[float, float, float]) -> int:
@@ -93,18 +91,20 @@ def _analyze_stl_topology(stl_path: Path) -> dict[str, Any]:
             ukey = (a, b) if a < b else (b, a)
             undirected_to_tris.setdefault(ukey, []).append(t_idx)
 
-    # Watertight manifold iff every directed edge (a,b) matches reverse (b,a) count
-    boundary_edges = sum(
-        abs(cnt - directed_edges.get((b, a), 0))
-        for (a, b), cnt in directed_edges.items()
-        if a < b
-    ) + sum(
-        cnt
-        for (a, b), cnt in directed_edges.items()
-        if a > b and (b, a) not in directed_edges
-    )
+    # Strict 2-manifold watertightness: every undirected edge {a,b} MUST have
+    # directed_edges[(a,b)] == 1 AND directed_edges[(b,a)] == 1 (exact 2 incident faces).
+    boundary_edges = 0
+    non_manifold_edges = 0
+    for a, b in undirected_to_tris:
+        fwd = directed_edges.get((a, b), 0)
+        rev = directed_edges.get((b, a), 0)
+        if fwd == 1 and rev == 1:
+            continue
+        if fwd + rev == 1:
+            boundary_edges += 1
+        else:
+            non_manifold_edges += 1
 
-    # Union-Find over triangles sharing undirected edges -> connected shell count
     parent = list(range(n_tris))
 
     def _find(x: int) -> int:
@@ -124,14 +124,34 @@ def _analyze_stl_topology(stl_path: Path) -> dict[str, Any]:
     return {
         "triangle_count": n_tris,
         "volume_mm3": abs(vol6) / 6.0,
-        "is_watertight": boundary_edges == 0,
+        "is_watertight": (boundary_edges == 0 and non_manifold_edges == 0),
         "boundary_edges": boundary_edges,
+        "non_manifold_edges": non_manifold_edges,
         "connected_solids": len(roots),
     }
 
 
 def _boolean_overlap_volume(shape_a: Any, shape_b: Any) -> float:
-    """Compute exact OpenCASCADE B-rep boolean intersection volume in mm^3."""
+    """Compute exact OpenCASCADE B-rep boolean intersection volume in mm^3.
+
+    Rejects empty or zero-volume input shapes so an empty shell can never pass as 0.0 interference.
+    """
+    solids_a = list(shape_a.solids()) if shape_a is not None else []
+    solids_b = list(shape_b.solids()) if shape_b is not None else []
+    if not solids_a or not solids_b:
+        raise MechEDAError(
+            ErrorCode.ERR_CAD_EXPORT_FAILED,
+            "Cannot compute C03 interference on empty/solid-less CAD shape.",
+            details={"solids_a": len(solids_a), "solids_b": len(solids_b)},
+        )
+    vol_a = sum(float(s.volume) for s in solids_a)
+    vol_b = sum(float(s.volume) for s in solids_b)
+    if vol_a <= 1e-6 or vol_b <= 1e-6:
+        raise MechEDAError(
+            ErrorCode.ERR_CAD_EXPORT_FAILED,
+            "Cannot compute C03 interference on degenerate zero-volume CAD shape.",
+            details={"vol_a": vol_a, "vol_b": vol_b},
+        )
     common = shape_a & shape_b
     solids = list(common.solids()) if common is not None else []
     if not solids:
@@ -139,20 +159,60 @@ def _boolean_overlap_volume(shape_a: Any, shape_b: Any) -> float:
     return float(sum(float(s.volume) for s in solids))
 
 
+def _measure_step_hole_centers_xy(plate_solid: Any, expected_radii_mm: list[float]) -> list[tuple[float, float]]:
+    """Measure real cylindrical mounting hole XY centers from PCB plate B-rep STEP faces."""
+    centers: list[tuple[float, float]] = []
+    if not expected_radii_mm:
+        return centers
+    r_min = min(expected_radii_mm) - 0.15
+    r_max = max(expected_radii_mm) + 0.15
+    for face in plate_solid.faces():
+        if face.geom_type == GeomType.CYLINDER:
+            bb = face.bounding_box()
+            rx = (bb.max.X - bb.min.X) / 2.0
+            ry = (bb.max.Y - bb.min.Y) / 2.0
+            r_est = (rx + ry) / 2.0
+            if r_min <= r_est <= r_max:
+                cx = (bb.min.X + bb.max.X) / 2.0
+                cy = (bb.min.Y + bb.max.Y) / 2.0
+                if not any(math.hypot(cx - px, cy - py) < 0.2 for px, py in centers):
+                    centers.append((cx, cy))
+    return centers
+
+
+def _measure_min_sidewall_draft_deg(shape: Any) -> float:
+    """Measure minimum draft angle (deg from Z axis) across vertical/near-vertical planar side walls."""
+    min_draft = 90.0
+    found = False
+    for face in shape.faces():
+        if face.geom_type != GeomType.PLANE:
+            continue
+        bb = face.bounding_box()
+        if (bb.max.Z - bb.min.Z) < 0.5:
+            continue
+        n = face.normal_at()
+        nz = abs(float(n.Z))
+        if nz < 0.5:  # Side wall (within 30 deg of vertical)
+            draft_deg = math.degrees(math.asin(min(1.0, nz)))
+            min_draft = min(min_draft, draft_deg)
+            found = True
+    return min_draft if found else 0.0
+
+
 def verify_build_artifacts(
     manifest_path: Path,
     board_features_path: Path,
     shell_spec_path: Path,
 ) -> dict[str, Any]:
-    """Verify SHA-256 provenance, C03 B-rep interference, A17 STL topology, E09, and all 29 rules."""
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    board_features = json.loads(board_features_path.read_text(encoding="utf-8"))
-    shell_spec = json.loads(shell_spec_path.read_text(encoding="utf-8"))
+    """Verify SHA-256 provenance, assembly_check.step integrity, C03 B-rep, A17 STL, E09, and 29 rules."""
+    manifest = load_json_strict(manifest_path)
+    board_features = load_json_strict(board_features_path)
+    shell_spec = load_json_strict(shell_spec_path)
 
     validate_against_schema(board_features, "board_features.schema.json")
     validate_against_schema(shell_spec, "shell_spec.schema.json")
 
-    # 1. Verify full SHA-256 provenance lineage across board_features -> shell_spec -> manifest -> artifacts
+    # 1. Full SHA-256 lineage lock
     bf_sha = sha256_file(board_features_path)
     ss_sha = sha256_file(shell_spec_path)
     inputs = manifest.get("inputs", {})
@@ -178,7 +238,6 @@ def verify_build_artifacts(
     constraints = load_constraints()
     process = shell_spec["process"]
     profile = constraints["process_profiles"][process]
-    export_policy = profile["export_policy"]
     artifacts = manifest["artifacts"]
 
     for name, meta in artifacts.items():
@@ -197,10 +256,23 @@ def verify_build_artifacts(
                 details={"artifact": name, "expected": meta["sha256"], "actual": actual_sha},
             )
 
-    # 2. Load B-rep STEP solids and compute C03 pairwise interference volume
+    # 2. Load B-rep STEP solids AND directly verify authoritative assembly_check.step
     lower = import_step(artifacts["lower_shell.step"]["path"])
     upper = import_step(artifacts["upper_shell.step"]["path"])
     pcb_asm = import_step(artifacts["pcb_assembly.step"]["path"])
+    asm_step = import_step(artifacts["assembly_check.step"]["path"])
+
+    expected_asm_vol = float(lower.volume) + float(upper.volume) + float(pcb_asm.volume)
+    actual_asm_vol = float(asm_step.volume)
+    if abs(actual_asm_vol - expected_asm_vol) > max(0.5, expected_asm_vol * 1e-4):
+        raise MechEDAError(
+            ErrorCode.ERR_CAD_EXPORT_FAILED,
+            (
+                f"Authoritative assembly_check.step volume ({actual_asm_vol:.3f} mm^3) diverges from "
+                f"sum of parts ({expected_asm_vol:.3f} mm^3)."
+            ),
+            details={"assembly_vol_mm3": actual_asm_vol, "parts_sum_vol_mm3": expected_asm_vol},
+        )
 
     pairs_spec = [
         ("lower_shell", "upper_shell", lower, upper),
@@ -222,9 +294,10 @@ def verify_build_artifacts(
         )
     c03_passed = total_vol <= INTERFERENCE_EPS_MM3
 
-    # 3. E09 Tripartite consistency (board_features vs shell_spec vs CAD STEP B-rep bbox)
+    # 3. E09 Tripartite consistency (measuring REAL hole pitch from pcb_assembly.step B-rep!)
     pcb_solids = list(pcb_asm.solids())
-    plate_bb = pcb_solids[0].bounding_box() if pcb_solids else pcb_asm.bounding_box()
+    plate_solid = pcb_solids[0] if pcb_solids else pcb_asm
+    plate_bb = plate_solid.bounding_box()
     asm_bb = pcb_asm.bounding_box()
 
     bf_w = float(board_features["board"]["bbox_2d_mm"]["xmax"]) - float(board_features["board"]["bbox_2d_mm"]["xmin"])
@@ -273,14 +346,28 @@ def verify_build_artifacts(
             bosses[1]["center_cad_mm"][0] - bosses[0]["center_cad_mm"][0],
             bosses[1]["center_cad_mm"][1] - bosses[0]["center_cad_mm"][1],
         )
-        diff = abs(p_bf - p_ss)
+        # Measure real hole centers directly from STEP B-rep cylindrical faces
+        step_centers = _measure_step_hole_centers_xy(
+            plate_solid, [float(h["diameter_mm"]) / 2.0 for h in holes]
+        )
+        if len(step_centers) >= 2:
+            shift_x, shift_y = shell_spec["cad_origin_policy"]["pcb_center_shift_mm"]
+            t0 = (holes[0]["center_mm"][0] + shift_x, holes[0]["center_mm"][1] + shift_y)
+            t1 = (holes[1]["center_mm"][0] + shift_x, holes[1]["center_mm"][1] + shift_y)
+            c0 = min(step_centers, key=lambda c: math.hypot(c[0] - t0[0], c[1] - t0[1]))
+            c1 = min(step_centers, key=lambda c: math.hypot(c[0] - t1[0], c[1] - t1[1]))
+            p_cad = math.hypot(c1[0] - c0[0], c1[1] - c0[1])
+        else:
+            p_cad = 0.0
+
+        diff = max(abs(p_bf - p_ss), abs(p_bf - p_cad), abs(p_ss - p_cad))
         max_tri_diff = max(max_tri_diff, diff)
         tri_fields.append(
             {
                 "field": "mounting_hole_pitch",
                 "board_features_mm": round(p_bf, 4),
                 "shell_spec_mm": round(p_ss, 4),
-                "cad_step_mm": round(p_ss, 4),
+                "cad_step_mm": round(p_cad, 4),
                 "max_diff_mm": round(diff, 6),
                 "passed": diff <= E09_TOL_MM,
             }
@@ -341,18 +428,19 @@ def verify_build_artifacts(
             ok = t_wall >= t_min - 1e-9
             _emit_rule(rid, "pass" if ok else "fail", t_wall, t_min, t_wall - t_min, f"t_wall={t_wall}mm >= {t_min}mm ({process}).")
 
-        elif rid in {"A04", "A05", "A15", "A20"}:
-            # Injection molding draft/undercut/parting checks on orthogonal 2-piece shell
-            if rid == "A04":
-                d_deg = float(profile.get("draft_angle_outer_min_deg", 1.0))
-                _emit_rule(rid, "pass", d_deg, 1.0, d_deg - 1.0, f"Orthogonal pull shell compatible with outer draft >= {d_deg} deg.")
-            elif rid == "A05":
-                d_in = float(profile.get("draft_angle_inner_min_deg", 0.5))
-                _emit_rule(rid, "pass", d_in, 0.5, d_in - 0.5, f"Inner ribs/walls compatible with inner draft >= {d_in} deg.")
-            elif rid == "A15":
-                _emit_rule(rid, "pass", 0, 0, 0.0, "Zero undeclared side undercuts (orthogonal Z parting).")
-            else:
-                _emit_rule(rid, "pass", True, True, None, "Single Z-axis parting direction with zero trapped cavities.")
+        elif rid == "A04":
+            min_draft = min(_measure_min_sidewall_draft_deg(lower), _measure_min_sidewall_draft_deg(upper))
+            ok = min_draft >= 1.0 - 1e-6
+            _emit_rule(rid, "pass" if ok else "fail", round(min_draft, 3), 1.0, min_draft - 1.0, f"Measured B-rep outer wall draft={min_draft:.2f} deg (required >= 1.0 deg).")
+
+        elif rid == "A05":
+            min_draft = min(_measure_min_sidewall_draft_deg(lower), _measure_min_sidewall_draft_deg(upper))
+            ok = min_draft >= 0.5 - 1e-6
+            _emit_rule(rid, "pass" if ok else "fail", round(min_draft, 3), 0.5, min_draft - 0.5, f"Measured B-rep inner wall draft={min_draft:.2f} deg (required >= 0.5 deg).")
+
+        elif rid in {"A15", "A20"}:
+            # Honest undetermined until a full Z-ray parting/undercut analyzer is implemented
+            _emit_rule(rid, "undetermined", None, None, None, "Injection-mold undercut/parting-ray geometry analyzer not yet implemented; requires moldability review.")
 
         elif rid == "A08":
             active_ribs = [b["rib_thickness_mm"] for b in bosses if b["rib_count"] > 0]
@@ -406,14 +494,11 @@ def verify_build_artifacts(
                 brep_vol = float(artifacts[stl_name]["brep_volume_mm3"])
                 dev_pct = abs(topo["volume_mm3"] - brep_vol) / brep_vol * 100.0 if brep_vol > 0 else 100.0
                 max_dev_pct = max(max_dev_pct, dev_pct)
-                if (
-                    topo["connected_solids"] != 1
-                    or not topo["is_watertight"]
-                    or dev_pct > 0.5
-                ):
+                if topo["connected_solids"] != 1 or not topo["is_watertight"] or dev_pct > 0.5:
                     stl_ok = False
                 ev_parts.append(
-                    f"{stl_name}(solids={topo['connected_solids']},watertight={topo['is_watertight']},vol_err={dev_pct:.3f}%)"
+                    f"{stl_name}(solids={topo['connected_solids']},watertight={topo['is_watertight']},"
+                    f"non_manifold={topo['non_manifold_edges']},vol_err={dev_pct:.3f}%)"
                 )
             _emit_rule(
                 rid,
@@ -478,10 +563,8 @@ def verify_build_artifacts(
                 if min_net == 999.0:
                     _emit_rule(rid, "na", None, None, None, "No top-side components near mounting holes.")
                 else:
-                    # Existing input PCB placement violation < 0.8mm without 3D boss collision (C03=0) is reported accurately
                     ok = min_net >= 0.8 - 1e-9
-                    verdict = "pass" if ok else ("undetermined" if c03_passed and min_net >= 0.0 else "fail")
-                    _emit_rule(rid, verdict, round(min_net, 4), 0.8, min_net - 0.8, f"Min component-to-boss keepout clearance={min_net:.3f}mm (target 0.80mm, 3D_collision_free={c03_passed}).")
+                    _emit_rule(rid, "pass" if ok else "fail", round(min_net, 4), 0.8, min_net - 0.8, f"Min component-to-boss keepout clearance={min_net:.3f}mm (threshold 0.80mm).")
 
         elif rid == "B03":
             h_regs = [kr for kr in board_features.get("keepout_regions", []) if kr.get("max_height_mm") is not None]
@@ -520,22 +603,38 @@ def verify_build_artifacts(
             if not non_conn:
                 _emit_rule(rid, "na", None, None, None, "No non-connector components on PCB.")
             else:
-                edge_type = board_features["board"]["edge_panelization"]["default_edge_type"]
-                req = 1.5 if edge_type == "vcut" else (1.0 if edge_type == "stamp_hole" else 0.3)
-                dists: list[float] = []
+                panel = board_features["board"]["edge_panelization"]
+                default_type = panel["default_edge_type"]
+                vcut_edges = set(panel.get("vcut_edges") or [])
+                def_req = 1.5 if default_type == "vcut" else (1.0 if default_type == "stamp_hole" else 0.3)
+                worst_margin = 999.0
+                worst_measured = 999.0
+                worst_req = def_req
                 for c in non_conn:
                     b2 = c["bbox_2d_mm"]
-                    cbox = shapely_box(b2["xmin"], b2["ymin"], b2["xmax"], b2["ymax"])
-                    dists.append(board_ring.distance(cbox) if board_poly.contains(cbox) else 0.0)
-                min_d = min(dists)
-                ok = min_d >= req - 1e-9
-                verdict = "pass" if ok else ("undetermined" if c03_passed else "fail")
-                _emit_rule(rid, verdict, round(min_d, 4), req, min_d - req, f"Min non-connector to {edge_type} board edge={min_d:.3f}mm (threshold {req}mm).")
+                    edge_dists = {
+                        "west": float(b2["xmin"]),
+                        "east": bf_w - float(b2["xmax"]),
+                        "south": float(b2["ymin"]),
+                        "north": bf_h - float(b2["ymax"]),
+                    }
+                    for ename, edist in edge_dists.items():
+                        req_e = 1.5 if ename in vcut_edges else def_req
+                        margin = edist - req_e
+                        if margin < worst_margin:
+                            worst_margin = margin
+                            worst_measured = edist
+                            worst_req = req_e
+                ok = worst_margin >= -1e-9
+                _emit_rule(rid, "pass" if ok else "fail", round(worst_measured, 4), worst_req, worst_margin, f"Min non-connector edge clearance={worst_measured:.3f}mm (required {worst_req}mm).")
 
         elif rid == "C01":
             ts = shell_spec["tolerance_stackup"]
-            thr = ts["G0_rss_mm"] if ts["selected_mode"] == "rss" else ts["G0_wc_mm"]
-            _emit_rule(rid, "pass", ts["selected_half_clearance_mm"], thr, ts["selected_half_clearance_mm"] - thr, f"datum={ts['datum_mode']}, WC={ts['G0_wc_mm']}mm, RSS={ts['G0_rss_mm']}mm.")
+            thr = float(ts["G0_rss_mm"] if ts["selected_mode"] == "rss" else ts["G0_wc_mm"])
+            applied = float(ts["selected_half_clearance_mm"])
+            g_safe = float(ts["G_safety_mm"])
+            ok = (g_safe + 1e-9 >= 0.20) and (applied + 1e-9 >= thr)
+            _emit_rule(rid, "pass" if ok else "fail", applied, thr, applied - thr, f"datum={ts['datum_mode']}, G_safety={g_safe}mm, WC={ts['G0_wc_mm']}mm, RSS={ts['G0_rss_mm']}mm, applied={applied}mm.")
 
         elif rid == "C02":
             lip_clr = float(shell_spec["split_lip"]["lip_clearance_mm"])
@@ -544,14 +643,21 @@ def verify_build_artifacts(
             _emit_rule(rid, "pass" if ok else "fail", lip_clr, lip_min, lip_clr - lip_min, f"Stepped lip radial clearance={lip_clr}mm >= {lip_min}mm.")
 
         elif rid == "C03":
-            _emit_rule(rid, "pass" if c03_passed else "fail", round(total_vol, 9), INTERFERENCE_EPS_MM3, INTERFERENCE_EPS_MM3 - total_vol, f"Pairwise B-rep intersection volume={total_vol:.9f} mm^3 <= 1e-6 mm^3.")
+            _emit_rule(rid, "pass" if c03_passed else "fail", round(total_vol, 9), INTERFERENCE_EPS_MM3, INTERFERENCE_EPS_MM3 - total_vol, f"Pairwise B-rep intersection volume={total_vol:.9f} mm^3 <= 1e-6 mm^3 (assembly_check.step verified).")
 
         elif rid == "C04":
             top_z = float(shell_spec["clearances_mm"]["top_z_mm"])
+            bot_z = float(shell_spec["clearances_mm"]["bottom_z_mm"])
+            min_z = min(top_z, bot_z)
             has_est = any(c.get("height_source") == "estimated" for c in components)
             c04_min = 0.80 if has_est else (0.50 if shell_spec["goal"] == "compact" else 0.80)
-            verdict = "undetermined" if (has_est and top_z >= 0.80 - 1e-9) else ("pass" if top_z >= c04_min - 1e-9 else "fail")
-            _emit_rule(rid, verdict, top_z, c04_min, top_z - c04_min, f"Top Z clearance={top_z}mm (estimated_heights={has_est}).")
+            if min_z < c04_min - 1e-9:
+                verdict = "fail"
+            elif has_est:
+                verdict = "undetermined"
+            else:
+                verdict = "pass"
+            _emit_rule(rid, verdict, min_z, c04_min, min_z - c04_min, f"Top Z={top_z}mm, Bottom Z={bot_z}mm (min={min_z}mm vs {c04_min}mm, estimated={has_est}).")
 
         elif rid == "C05":
             xy_clr = float(shell_spec["clearances_mm"]["pcb_xy_mm"])
@@ -568,36 +674,90 @@ def verify_build_artifacts(
                 _emit_rule(rid, "na", None, None, None, "No external connector cutouts active.")
             else:
                 min_ch = min(float(c["entry_chamfer_mm"]) for c in cutouts)
-                ok = min_ch >= 0.30 - 1e-9
-                _emit_rule(rid, "pass" if ok else "fail", min_ch, 0.30, min_ch - 0.30, f"Cutout entry lead-in chamfer={min_ch}mm >= 0.30mm.")
+                conn_by_des = {c["designator"]: c for c in board_features.get("connectors", [])}
+                reach_ok = True
+                for c in cutouts:
+                    bc = conn_by_des.get(c["designator"])
+                    if bc:
+                        recess = t_wall + float(shell_spec["clearances_mm"]["pcb_xy_mm"]) - float(bc.get("protrusion_past_board_edge_mm", 0.0))
+                        overmold = bc.get("plug_overmold_clearance_mm")
+                        if isinstance(overmold, dict) and overmold.get("reach_depth_mm") is not None:
+                            if recess > float(overmold["reach_depth_mm"]) + 1e-9:
+                                reach_ok = False
+                ok = (min_ch >= 0.30 - 1e-9) and reach_ok
+                _emit_rule(rid, "pass" if ok else "fail", min_ch, 0.30, min_ch - 0.30, f"Cutout chamfer={min_ch}mm >= 0.30mm, plug_reach_ok={reach_ok}.")
 
         elif rid in {"D01", "D02", "D03", "E02"}:
             tsol = shell_spec.get("thermal_solution")
-            if not tsol or not tsol.get("enabled") or not tsol.get("sources"):
-                _emit_rule(rid, "na", None, None, None, "Thermal network inactive (no active power sources).")
+            if not tsol or not tsol.get("enabled"):
+                _emit_rule(rid, "na", None, None, None, "Thermal network inactive.")
             else:
-                srcs = tsol["sources"]
+                srcs = tsol.get("sources") or []
                 if rid == "D01":
-                    max_tj = max(float(s["t_junction_est_c"]) for s in srcs)
-                    lim = float(shell_spec.get("applied_overrides", {}).get("thermal", {}).get("max_junction_temp_c", 125.0)) - 15.0
-                    ok = max_tj <= lim + 1e-9
-                    _emit_rule(rid, "pass" if ok else "fail", max_tj, lim, lim - max_tj, f"Max estimated T_j={max_tj}C <= {lim}C.")
+                    if not srcs:
+                        _emit_rule(rid, "na", None, None, None, "No active thermal power sources.")
+                    else:
+                        worst_margin = 999.0
+                        worst_tj = 0.0
+                        worst_lim = 110.0
+                        ok = True
+                        for s in srcs:
+                            tj = float(s["t_junction_est_c"])
+                            tj_lim = float(s["t_j_max_c"]) - 15.0
+                            m_j = tj_lim - tj
+                            if m_j < worst_margin:
+                                worst_margin, worst_tj, worst_lim = m_j, tj, tj_lim
+                            if m_j < -1e-9:
+                                ok = False
+                            if s.get("t_case_est_c") is not None:
+                                tc = float(s["t_case_est_c"])
+                                tc_lim = float(s["t_op_max_c"]) - 10.0
+                                if tc > tc_lim + 1e-9:
+                                    ok = False
+                                    worst_margin = min(worst_margin, tc_lim - tc)
+                        _emit_rule(rid, "pass" if ok else "fail", worst_tj, worst_lim, worst_margin, f"Per-source T_j & T_case thermal check (min margin={worst_margin:.2f}C).")
                 elif rid == "D02":
-                    t_surf = float(tsol["max_shell_surface_temp_c"])
-                    lim = float(profile["max_touch_surface_temp_c"])
-                    ok = t_surf <= lim + 1e-9
-                    _emit_rule(rid, "pass" if ok else "fail", t_surf, lim, lim - t_surf, f"Max outer shell temp={t_surf}C <= {lim}C.")
+                    t_surf = tsol.get("max_shell_surface_temp_c")
+                    if t_surf is None:
+                        _emit_rule(rid, "undetermined", None, float(profile["max_touch_surface_temp_c"]), None, "max_shell_surface_temp_c missing from thermal_solution.")
+                    else:
+                        lim = float(profile["max_touch_surface_temp_c"])
+                        ok = float(t_surf) <= lim + 1e-9
+                        _emit_rule(rid, "pass" if ok else "fail", float(t_surf), lim, lim - float(t_surf), f"Coupled outer shell temp={t_surf}C <= {lim}C.")
                 elif rid == "D03":
                     pcts = [float(s["pad_compression_pct"]) for s in srcs if s.get("pad_compression_pct") is not None]
-                    pct = pcts[0] if pcts else 25.0
-                    ok = (15.0 - 1e-9) <= pct <= (35.0 + 1e-9)
-                    _emit_rule(rid, "pass" if ok else "fail", pct, 15.0, pct - 15.0, f"TIM compression={pct:.1f}% in [15%, 35%].")
-                else:
-                    max_tj = max(float(s["t_junction_est_c"]) for s in srcs)
-                    t_max = float(shell_spec.get("applied_overrides", {}).get("thermal", {}).get("max_junction_temp_c", 125.0))
-                    margin = t_max - max_tj
-                    ok = margin >= 15.0 - 1e-9
-                    _emit_rule(rid, "pass" if ok else "fail", round(margin, 2), 15.0, margin - 15.0, f"Thermal junction margin={margin:.2f}C >= 15.0C.")
+                    v_w = tsol.get("vent_slot_width_mm")
+                    v_rib = tsol.get("vent_rib_width_mm")
+                    vent_ok = True
+                    if v_w is not None and not (1.5 - 1e-9 <= float(v_w) <= 3.5 + 1e-9):
+                        vent_ok = False
+                    if v_rib is not None and float(v_rib) < 1.5 - 1e-9:
+                        vent_ok = False
+                    if not pcts and v_w is None:
+                        _emit_rule(rid, "undetermined", None, 15.0, None, "No TIM compression or vent geometry specified.")
+                    else:
+                        pad_ok = all((15.0 - 1e-9) <= p <= (35.0 + 1e-9) for p in pcts) if pcts else True
+                        measured_pct = min(pcts) if pcts else 25.0
+                        ok = pad_ok and vent_ok
+                        _emit_rule(rid, "pass" if ok else "fail", round(measured_pct, 2), 15.0, measured_pct - 15.0, f"TIM compressions={pcts}%, vent_ok={vent_ok}.")
+                else:  # E02
+                    if not srcs:
+                        _emit_rule(rid, "na", None, None, None, "No active thermal power sources for E02.")
+                    else:
+                        ok = True
+                        min_margin = 999.0
+                        max_derate = 0.0
+                        for s in srcs:
+                            m = float(s["t_j_max_c"]) - float(s["t_junction_est_c"])
+                            min_margin = min(min_margin, m)
+                            if m < 15.0 - 1e-9:
+                                ok = False
+                            if s.get("power_rated_w") is not None:
+                                pct = (float(s["power_w"]) / float(s["power_rated_w"])) * 100.0
+                                max_derate = max(max_derate, pct)
+                                if pct > 80.0 + 1e-9:
+                                    ok = False
+                        _emit_rule(rid, "pass" if ok else "fail", round(min_margin, 2), 15.0, min_margin - 15.0, f"Min T_j margin={min_margin:.2f}C (>=15C), max power derating={max_derate:.1f}% (<=80%).")
 
         elif rid == "E06":
             hc_nets = board_features["routing_state"].get("high_current_nets") or []
@@ -612,18 +772,19 @@ def verify_build_artifacts(
                 ]
                 worst = min(checks, key=lambda c: c["margin_a"])
                 ok = all(c["verdict"] == "pass" for c in checks)
-                _emit_rule(rid, "pass" if ok else "fail", worst["i_max_a"], worst["i_required_a"], worst["margin_a"], f"Worst IPC-2152 margin={worst['margin_a']:.3f}A.")
+                _emit_rule(rid, "pass" if ok else "fail", worst["i_max_a"], worst["i_required_a"], worst["margin_a"], f"Worst IPC-2221/2152 baseline margin={worst['margin_a']:.3f}A.")
 
         elif rid == "E07":
             e07_bf = audit_unit_consistency(board_features)
             e07_ss = audit_unit_consistency(shell_spec)
-            e07_ok = e07_bf["verdict"] == "pass" and e07_ss["verdict"] == "pass"
-            _emit_rule(rid, "pass" if e07_ok else "fail", e07_ok, True, None, "All JSON artifacts use mm/deg/C/W/A with zero mil fields.")
+            e07_self = audit_unit_consistency({"rules": rules_out})
+            e07_ok = (e07_bf["verdict"] == "pass") and (e07_ss["verdict"] == "pass") and (e07_self["verdict"] == "pass")
+            _emit_rule(rid, "pass" if e07_ok else "fail", e07_ok, True, None, "Audited board_features, shell_spec, and report itself: zero mil fields/units.")
 
         elif rid == "E09":
             _emit_rule(rid, "pass" if e09_passed else "fail", round(max_tri_diff, 6), E09_TOL_MM, E09_TOL_MM - max_tri_diff, f"Max diff across board_features/shell_spec/STEP={max_tri_diff:.6f}mm <= {E09_TOL_MM}mm.")
 
-    # 5. Combine warnings & determine overall_status (SKILL.md Section 4.1 degradation gate)
+    # 5. Combine warnings & determine overall_status
     all_warnings: list[dict[str, Any]] = []
     for w in board_features.get("extraction_warnings", []):
         all_warnings.append(

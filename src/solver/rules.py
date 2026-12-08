@@ -1,9 +1,10 @@
-"""Constraint dictionary, schema validator, and case_override.yaml loader."""
+"""Constraint dictionary, strict finite-number schema validator, and case_override.yaml loader."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ OVERRIDE_ALLOWED_THERMAL_KEYS = {
 OVERRIDE_ALLOWED_POWER_SOURCE_KEYS = {
     "designator",
     "power_w",
+    "power_rated_w",
     "r_jc_k_w",
     "t_j_max_c",
     "t_op_max_c",
@@ -56,13 +58,61 @@ def sha256_file(path: Path) -> str:
 
 
 def sha256_json(data: Any) -> str:
-    raw = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    raw = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
+
+
+def _reject_non_finite_constant(const: str) -> None:
+    raise MechEDAError(
+        ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+        f"Non-finite JSON numeric constant rejected: {const!r}.",
+        details={"constant": const},
+    )
+
+
+def load_json_strict(path: Path) -> Any:
+    """Load JSON rejecting NaN/Infinity and wrapping syntax errors into ERR_SCHEMA_VALIDATION_FAILED."""
+    if not path.exists():
+        raise MechEDAError(
+            ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+            f"JSON file not found: {path}",
+            details={"path": str(path)},
+        )
+    try:
+        return json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=_reject_non_finite_constant,
+        )
+    except MechEDAError:
+        raise
+    except (json.JSONDecodeError, OSError) as exc:
+        raise MechEDAError(
+            ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+            f"Invalid JSON in {path.name}: {exc}",
+            details={"path": str(path)},
+        ) from exc
+
+
+def assert_all_finite(obj: Any, path: str = "<root>") -> None:
+    """Recursively reject NaN/Inf floats before schema validation or serialization."""
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise MechEDAError(
+                ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+                f"Non-finite number {obj!r} rejected at '{path}'.",
+                details={"field_path": path, "value": str(obj)},
+            )
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            assert_all_finite(v, f"{path}.{k}" if path != "<root>" else str(k))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            assert_all_finite(item, f"{path}[{idx}]")
 
 
 @lru_cache(maxsize=1)
 def load_constraints() -> dict[str, Any]:
-    return json.loads(CONSTRAINTS_PATH.read_text(encoding="utf-8"))
+    return load_json_strict(CONSTRAINTS_PATH)
 
 
 @lru_cache(maxsize=8)
@@ -74,10 +124,11 @@ def load_schema(schema_name: str) -> dict[str, Any]:
             f"Schema file not found: {schema_name}",
             details={"schema_name": schema_name},
         )
-    return json.loads(path.read_text(encoding="utf-8"))
+    return load_json_strict(path)
 
 
 def validate_against_schema(data: dict[str, Any], schema_name: str) -> None:
+    assert_all_finite(data)
     schema = load_schema(schema_name)
     validator = Draft202012Validator(schema)
     errors = sorted(validator.iter_errors(data), key=lambda e: list(e.path))
@@ -127,6 +178,7 @@ def load_case_override(path: Path | None) -> dict[str, Any]:
 
 
 def validate_case_override_dict(raw: dict[str, Any]) -> dict[str, Any]:
+    assert_all_finite(raw, "case_override")
     unknown_top = sorted(set(raw.keys()) - OVERRIDE_ALLOWED_TOP_KEYS)
     if unknown_top:
         raise MechEDAError(
@@ -179,6 +231,17 @@ def validate_case_override_dict(raw: dict[str, Any]) -> dict[str, Any]:
                         f"Unknown key(s) in thermal.power_sources[{idx}]: {unknown_ps}",
                         details={"unknown_keys": unknown_ps},
                     )
+                des = item.get("designator")
+                if not isinstance(des, str) or not des.strip():
+                    raise MechEDAError(
+                        ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+                        f"thermal.power_sources[{idx}].designator is required and must be a non-empty string.",
+                    )
+                if "power_w" not in item or isinstance(item["power_w"], bool) or not isinstance(item["power_w"], (int, float)) or float(item["power_w"]) < 0:
+                    raise MechEDAError(
+                        ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+                        f"thermal.power_sources[{idx}].power_w is required and must be >= 0.",
+                    )
     if "connectors" in raw:
         conns = raw["connectors"]
         if not isinstance(conns, list):
@@ -198,6 +261,12 @@ def validate_case_override_dict(raw: dict[str, Any]) -> dict[str, Any]:
                     ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
                     f"Unknown key(s) in connectors[{idx}]: {unknown_c}",
                     details={"unknown_keys": unknown_c},
+                )
+            des = item.get("designator")
+            if not isinstance(des, str) or not des.strip():
+                raise MechEDAError(
+                    ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+                    f"connectors[{idx}].designator is required and must be a non-empty string.",
                 )
             action = item.get("action")
             if action not in {"cutout", "ignore"}:

@@ -85,6 +85,21 @@ def resolve_epcb2_path(project_path: Path) -> tuple[dict[str, Any], Path]:
             f"No .epcb2 file found under {proj_dir}",
             details={"project_dir": str(proj_dir)},
         )
+
+    profile = proj_meta.get("profile") if isinstance(proj_meta.get("profile"), dict) else {}
+    pcbs_meta = profile.get("pcbs")
+    boards_meta = profile.get("boards")
+    pcb_count = max(
+        len(candidates),
+        len(pcbs_meta) if isinstance(pcbs_meta, (dict, list)) else 0,
+        len(boards_meta) if isinstance(boards_meta, (dict, list)) else 0,
+    )
+    if pcb_count > 1:
+        raise MechEDAError(
+            ErrorCode.ERR_UNSUPPORTED_BOARD_GEOMETRY,
+            f"Multi-board project detected (board_count={pcb_count} > 1); v1.0 supports single rigid board only.",
+            details={"board_count": pcb_count, "epcb2_files": [str(c) for c in candidates]},
+        )
     return proj_meta, candidates[0]
 
 
@@ -98,16 +113,33 @@ def parse_epcb2_documents(epcb2_path: Path) -> dict[str, Any]:
     cur_doc_uuid: str | None = None
     max_ticket = 0
 
-    for raw_line in epcb2_path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line_no, raw_line in enumerate(epcb2_path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
         line = raw_line.strip()
-        if not line or "||" not in line:
+        if not line:
             continue
+        if "||" not in line:
+            raise MechEDAError(
+                ErrorCode.ERR_INVALID_OR_MISSING_OUTLINE,
+                f"Corrupted .epcb2 record at line {line_no}: missing '||' delimiter.",
+                details={"epcb2_path": str(epcb2_path), "line_no": line_no},
+            )
         outer_str, rest = line.split("||", 1)
         inner_str = rest[:-1] if rest.endswith("|") else rest
         try:
             outer = json.loads(outer_str)
-        except json.JSONDecodeError:
-            continue
+        except json.JSONDecodeError as exc:
+            raise MechEDAError(
+                ErrorCode.ERR_INVALID_OR_MISSING_OUTLINE,
+                f"Corrupted .epcb2 outer JSON at line {line_no}: {exc}",
+                details={"epcb2_path": str(epcb2_path), "line_no": line_no},
+            ) from exc
+
+        if not isinstance(outer, dict):
+            raise MechEDAError(
+                ErrorCode.ERR_INVALID_OR_MISSING_OUTLINE,
+                f"Corrupted .epcb2 outer header at line {line_no}: expected JSON object.",
+                details={"epcb2_path": str(epcb2_path), "line_no": line_no},
+            )
 
         rec_type = str(outer.get("type", ""))
         rec_id = str(outer.get("id", ""))
@@ -120,8 +152,12 @@ def parse_epcb2_documents(epcb2_path: Path) -> dict[str, Any]:
         else:
             try:
                 inner = json.loads(inner_str)
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as exc:
+                raise MechEDAError(
+                    ErrorCode.ERR_INVALID_OR_MISSING_OUTLINE,
+                    f"Corrupted .epcb2 inner JSON at line {line_no} (type={rec_type}, id={rec_id}): {exc}",
+                    details={"epcb2_path": str(epcb2_path), "line_no": line_no, "type": rec_type, "id": rec_id},
+                ) from exc
 
         if rec_type == "DOCHEAD" and isinstance(inner, dict):
             cur_doc_type = str(inner.get("docType") or inner.get("type") or "").upper()
@@ -465,25 +501,37 @@ def extract_board_features(
     applied_ov = validate_case_override_dict(override) if override else {}
     conn_ov_map = {c["designator"]: c for c in applied_ov.get("connectors", [])}
 
-    # 1. Board outline (BOARD singleton or POLY on layer 11)
-    outline_pts_raw: list[list[float]] = []
-    best_area = 0.0
+    # 0. Reject FPC / rigid-flex substrates (SKILL.md Section 0)
+    fpc_tokens = ("FPC", "POLYIMIDE", "FLEX", "RIGID_FLEX", "KAPTON")
     for (rtype, _), rec in pcb.items():
+        if rtype in {"LAYER_PHYS", "D3_ATTRIBUTE", "META"} and isinstance(rec, dict):
+            mat_text = " ".join(str(rec.get(k, "")) for k in ("material", "materials", "boardType", "substrate")).upper()
+            if any(tok in mat_text for tok in fpc_tokens) or mat_text.strip() == "PI":
+                raise MechEDAError(
+                    ErrorCode.ERR_UNSUPPORTED_BOARD_GEOMETRY,
+                    f"Flexible / rigid-flex PCB material detected ({mat_text.strip()}); v1.0 supports rigid boards only.",
+                    details={"record_type": rtype, "material": mat_text.strip()},
+                )
+
+    # 1. Board outline (BOARD singleton or POLY on layer 11) + internal cutouts
+    outline_candidates: list[tuple[float, str, list[list[float]]]] = []
+    for (rtype, rid), rec in pcb.items():
         if (rtype == "BOARD" or (rtype == "POLY" and rec.get("layerId") == 11)) and "path" in rec:
             pts = _extract_points_from_path(rec["path"])
             if len(pts) >= 3:
-                area = Polygon(pts).area
-                if area > best_area:
-                    best_area = area
-                    outline_pts_raw = pts
+                poly_c = Polygon(pts)
+                if poly_c.is_valid and poly_c.area > 1e-3:
+                    outline_candidates.append((poly_c.area, rid, pts))
 
-    if not outline_pts_raw:
+    if not outline_candidates:
         raise MechEDAError(
             ErrorCode.ERR_INVALID_OR_MISSING_OUTLINE,
             f"No closed board outline (BOARD or POLY layerId=11) found in {epcb2_path.name}.",
             details={"epcb2_path": str(epcb2_path)},
         )
 
+    outline_candidates.sort(key=lambda item: item[0], reverse=True)
+    _, main_outline_id, outline_pts_raw = outline_candidates[0]
     outline_checked, geometry_mode, warnings = _check_outline_geometry(
         outline_pts_raw, envelope_box=envelope_box
     )
@@ -496,6 +544,16 @@ def extract_board_features(
     outline_norm = [[round(p[0] + ox, 4), round(p[1] + oy, 4)] for p in outline_checked]
     board_w = round(maxx_raw - minx_raw, 4)
     board_h = round(maxy_raw - miny_raw, 4)
+
+    cutouts_mm: list[dict[str, Any]] = []
+    for _, cid, cpts in outline_candidates[1:]:
+        cutouts_mm.append(
+            {
+                "id": cid,
+                "polygon_mm": [[round(p[0] + ox, 4), round(p[1] + oy, 4)] for p in cpts],
+                "source_primitive": "epcb2_poly_outline",
+            }
+        )
 
     # 2. Board physical stackup & thickness
     thickness_mm, thickness_source, layer_count, copper_oz = _extract_stackup(pcb)
@@ -879,7 +937,7 @@ def extract_board_features(
 
     board_dict: dict[str, Any] = {
         "outline_mm": outline_norm,
-        "cutouts_mm": [],
+        "cutouts_mm": cutouts_mm,
         "bbox_2d_mm": {
             "xmin": 0.0,
             "ymin": 0.0,

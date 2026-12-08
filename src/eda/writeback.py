@@ -1,25 +1,41 @@
 """Transactional Level 1 / Level 2 safe writeback to .eprj3 / .epcb2.
 
 Enforces docs/01_interfaces_and_rules.md Section 2 & SKILL.md Section 4.1:
-- Always creates .eprj3.bak and .epcb2.bak before modifying disk files.
-- Refuses Level 2 moves on routed boards unless --allow-ripup is explicitly passed.
-- When run_cli_verify=True (default), mandates `lceda-pro format validate --lenient` and
-  `pcb_Drc.checkDetailed()` diff (`drc_after <= drc_before` and `drc_after == 0` unless baseline had errors);
-  propagates ERR_LCEDA_CLI_UNAVAILABLE and rolls back atomically on any failure.
+- Validates shell_spec schema and project SHA-256 / board-size lineage before writing.
+- Propagates envelope_box mode from shell_spec.provenance.geometry_mode.
+- Preserves original .bak restore point without overwriting; subsequent runs create timestamped backups.
+- Level 1 writes BOTH REGION (`MECHEDA_L1_ENVELOPE`) AND numeric HEIGHT RULE + RULE_SELECTOR.
+- Level 2 refuses routed PCBs without `--allow-ripup`, requires explicit `component_moves`,
+  updates COMPONENT x/y coordinates, and rips up touching copper tracks when authorized.
+- Marks unverified offline runs (`run_cli_verify=False`) explicitly as `committed_unverified`.
 """
 
 from __future__ import annotations
 
 import json
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from mecheda.eda.epcb2_parser import extract_board_features, parse_epcb2_documents, resolve_epcb2_path
+from mecheda.eda.epcb2_parser import MIL_TO_MM, extract_board_features, parse_epcb2_documents, resolve_epcb2_path
 from mecheda.eda.lceda_cli import format_validate_file, run_headless_drc
 from mecheda.errors import ErrorCode, MechEDAError
+from mecheda.solver.rules import sha256_file, validate_against_schema
 
-MM_TO_MIL = 1.0 / 0.0254
+MM_TO_MIL = 1.0 / MIL_TO_MM
+
+
+def _create_non_destructive_backup(path: Path) -> Path:
+    """Create `<file>.bak` on first write; if already present, create a timestamped backup."""
+    primary_bak = path.with_suffix(path.suffix + ".bak")
+    if not primary_bak.exists():
+        shutil.copy2(path, primary_bak)
+        return primary_bak
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts_bak = path.with_suffix(path.suffix + f".bak.{ts}")
+    shutil.copy2(path, ts_bak)
+    return ts_bak
 
 
 def writeback_project(
@@ -29,17 +45,43 @@ def writeback_project(
     level: int = 1,
     allow_ripup: bool = False,
     run_cli_verify: bool = True,
+    component_moves: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Safely write enclosure constraints back to .eprj3 with backup, validation, and rollback."""
+    """Safely write enclosure constraints back to .eprj3 with lineage check, backup, and rollback."""
     if level not in (1, 2):
         raise MechEDAError(
             ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
             f"Unsupported writeback level: {level} (expected 1 or 2).",
         )
 
-    features = extract_board_features(project_path)
-    is_routed = bool(features["routing_state"]["is_routed"])
+    validate_against_schema(shell_spec, "shell_spec.schema.json")
 
+    # Verify project provenance lineage before writing
+    expected_eprj3_sha = shell_spec["provenance"].get("source_eprj3_sha256")
+    actual_eprj3_sha = sha256_file(project_path)
+    if expected_eprj3_sha and expected_eprj3_sha != actual_eprj3_sha:
+        raise MechEDAError(
+            ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+            "shell_spec.provenance.source_eprj3_sha256 does not match target .eprj3 file.",
+            details={"expected": expected_eprj3_sha, "actual": actual_eprj3_sha},
+        )
+
+    envelope_mode = shell_spec["provenance"].get("geometry_mode") == "envelope_box"
+    features = extract_board_features(project_path, envelope_box=envelope_mode)
+
+    # Verify board dimensions still match shell_spec within 0.05 mm
+    bf_w = float(features["board"]["bbox_2d_mm"]["xmax"]) - float(features["board"]["bbox_2d_mm"]["xmin"])
+    bf_h = float(features["board"]["bbox_2d_mm"]["ymax"]) - float(features["board"]["bbox_2d_mm"]["ymin"])
+    ss_w = float(shell_spec["enclosure"]["board_width_mm"])
+    ss_h = float(shell_spec["enclosure"]["board_height_mm"])
+    if abs(bf_w - ss_w) > 0.05 or abs(bf_h - ss_h) > 0.05:
+        raise MechEDAError(
+            ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+            f"Board size mismatch between target project ({bf_w:.2f}x{bf_h:.2f}mm) and shell_spec ({ss_w:.2f}x{ss_h:.2f}mm).",
+            details={"project_mm": [bf_w, bf_h], "shell_spec_mm": [ss_w, ss_h]},
+        )
+
+    is_routed = bool(features["routing_state"]["is_routed"])
     if level == 2 and is_routed and not allow_ripup:
         raise MechEDAError(
             ErrorCode.ERR_ROUTED_BOARD_UNSAFE_MOVE,
@@ -51,20 +93,23 @@ def writeback_project(
             details={"routing_state": features["routing_state"], "level": level},
         )
 
+    if level == 2 and not component_moves:
+        raise MechEDAError(
+            ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+            "Level 2 writeback requires at least one explicit component move ({designator, dx_mm, dy_mm}).",
+        )
+
     _, epcb2_path = resolve_epcb2_path(project_path)
     parsed = parse_epcb2_documents(epcb2_path)
+    pcb_records = parsed["pcb"]
     next_ticket = int(parsed["max_ticket"]) + 1
 
-    # Capture baseline DRC before writeback when live CLI verification is enabled
     drc_before: dict[str, Any] | None = None
     if run_cli_verify:
         drc_before = run_headless_drc(project_path)
 
-    # Create transactional backups
-    eprj3_bak = project_path.with_suffix(project_path.suffix + ".bak")
-    epcb2_bak = epcb2_path.with_suffix(epcb2_path.suffix + ".bak")
-    shutil.copy2(project_path, eprj3_bak)
-    shutil.copy2(epcb2_path, epcb2_bak)
+    eprj3_bak = _create_non_destructive_backup(project_path)
+    epcb2_bak = _create_non_destructive_backup(epcb2_path)
 
     ox, oy = features["coordinate_system"]["origin_offset_mm"]
     bw = float(features["board"]["bbox_2d_mm"]["xmax"])
@@ -74,36 +119,135 @@ def writeback_project(
     x1_mil = round((bw - ox) * MM_TO_MIL, 2)
     y1_mil = round((bh - oy) * MM_TO_MIL, 2)
 
-    region_id = "MECHEDA_L1_ENVELOPE"
-    outer_meta = {
-        "type": "REGION",
-        "id": region_id,
-        "ticket": next_ticket,
-    }
-    inner_body = {
-        "layerId": 1,
-        "groupId": 0,
-        "locked": False,
-        "width": 10,
-        "regionType": "NORMAL",
-        "name": f"MechEDA_MaxZ_{shell_spec['enclosure']['inner_z_max_mm']:.2f}mm",
-        "prohibitType": [9],  # FOLLOW_REGION_RULE
-        "path": [x0_mil, y0_mil, "L", x1_mil, y0_mil, x1_mil, y1_mil, x0_mil, y1_mil, x0_mil, y0_mil],
-    }
-    new_record = (
-        f"{json.dumps(outer_meta, separators=(',', ':'))}"
-        f"||{json.dumps(inner_body, separators=(',', ':'))}"
+    max_comp_height_mm = round(
+        float(shell_spec["enclosure"]["inner_z_max_mm"]) - float(shell_spec["enclosure"]["board_thickness_mm"]),
+        3,
     )
 
-    changed_objects = [
+    records_to_append: list[str] = []
+    changed_objects: list[dict[str, Any]] = []
+
+    def _add_record(outer: dict[str, Any], inner: dict[str, Any] | None) -> None:
+        if inner is None:
+            records_to_append.append(f"{json.dumps(outer, separators=(',', ':'))}||")
+        else:
+            records_to_append.append(
+                f"{json.dumps(outer, separators=(',', ':'))}||{json.dumps(inner, separators=(',', ':'))}"
+            )
+
+    # 1. Level 1 REGION + numeric HEIGHT RULE + RULE_SELECTOR binding
+    region_id = "MECHEDA_L1_ENVELOPE"
+    rule_id = '["RULE","HEIGHT","MECHEDA_L1_HEIGHT"]'
+    selector_id = "MECHEDA_L1_HEIGHT_SEL"
+
+    _add_record(
+        {"type": "REGION", "id": region_id, "ticket": next_ticket},
         {
-            "action": "upsert_level1_region",
-            "type": "REGION",
-            "id": region_id,
+            "layerId": 1,
+            "groupId": 0,
+            "locked": False,
+            "width": 10,
+            "regionType": "NORMAL",
+            "name": f"MechEDA_MaxH_{max_comp_height_mm:.2f}mm",
+            "prohibitType": [9],
+            "path": [x0_mil, y0_mil, "L", x1_mil, y0_mil, x1_mil, y1_mil, x0_mil, y1_mil, x0_mil, y0_mil],
+        },
+    )
+    changed_objects.append(
+        {"action": "upsert_level1_region", "type": "REGION", "id": region_id, "ticket": next_ticket}
+    )
+    next_ticket += 1
+
+    _add_record(
+        {"type": "RULE", "id": rule_id, "ticket": next_ticket},
+        {
+            "ruleState": "CUSTOM",
+            "ruleContext": {"unit": "mm", "maxHeight": max_comp_height_mm},
+        },
+    )
+    changed_objects.append(
+        {
+            "action": "upsert_height_rule",
+            "type": "RULE",
+            "id": rule_id,
             "ticket": next_ticket,
-            "max_inner_z_mm": shell_spec["enclosure"]["inner_z_max_mm"],
+            "max_height_mm": max_comp_height_mm,
         }
-    ]
+    )
+    next_ticket += 1
+
+    _add_record(
+        {"type": "RULE_SELECTOR", "id": selector_id, "ticket": next_ticket},
+        {"ruleSelect": ["REGION", region_id], "ruleId": rule_id},
+    )
+    changed_objects.append(
+        {"action": "bind_height_rule_selector", "type": "RULE_SELECTOR", "id": selector_id, "ticket": next_ticket}
+    )
+    next_ticket += 1
+
+    # 2. Level 2 real component relocation + local fanout rip-up (when authorized)
+    if level == 2 and component_moves:
+        comp_by_des = {c["designator"]: c for c in features["components"]}
+        for mv in component_moves:
+            des = str(mv.get("designator", "")).strip()
+            dx_mm = float(mv.get("dx_mm", 0.0))
+            dy_mm = float(mv.get("dy_mm", 0.0))
+            if des not in comp_by_des:
+                raise MechEDAError(
+                    ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+                    f"Level 2 move target component '{des}' not found in PCB.",
+                )
+            comp_info = comp_by_des[des]
+            pid = comp_info["primitive_id"]
+            orig_rec = pcb_records.get(("COMPONENT", pid))
+            if not orig_rec:
+                raise MechEDAError(
+                    ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+                    f"COMPONENT record for '{des}' ({pid}) missing from .epcb2.",
+                )
+
+            # Rip up local copper tracks touching the component's old 2D bbox when routed + allow_ripup
+            ripped_ids: list[str] = []
+            if is_routed and allow_ripup:
+                b2 = comp_info["bbox_2d_mm"]
+                pad_margin = 1.0
+                for (rt, tid), trec in pcb_records.items():
+                    if rt not in {"LINE", "TRACK"}:
+                        continue
+                    if int(trec.get("layerId", 0)) not in ({1, 2} | set(range(15, 47))):
+                        continue
+                    sx = float(trec.get("startX", 0.0)) * MIL_TO_MM + ox
+                    sy = float(trec.get("startY", 0.0)) * MIL_TO_MM + oy
+                    ex = float(trec.get("endX", 0.0)) * MIL_TO_MM + ox
+                    ey = float(trec.get("endY", 0.0)) * MIL_TO_MM + oy
+                    in_start = (b2["xmin"] - pad_margin <= sx <= b2["xmax"] + pad_margin) and (
+                        b2["ymin"] - pad_margin <= sy <= b2["ymax"] + pad_margin
+                    )
+                    in_end = (b2["xmin"] - pad_margin <= ex <= b2["xmax"] + pad_margin) and (
+                        b2["ymin"] - pad_margin <= ey <= b2["ymax"] + pad_margin
+                    )
+                    if in_start or in_end:
+                        _add_record({"type": rt, "id": tid, "ticket": next_ticket}, None)
+                        ripped_ids.append(tid)
+                        next_ticket += 1
+
+            updated_comp = dict(orig_rec)
+            updated_comp["x"] = round(float(orig_rec.get("x", 0.0)) + dx_mm * MM_TO_MIL, 2)
+            updated_comp["y"] = round(float(orig_rec.get("y", 0.0)) + dy_mm * MM_TO_MIL, 2)
+            _add_record({"type": "COMPONENT", "id": pid, "ticket": next_ticket}, updated_comp)
+            changed_objects.append(
+                {
+                    "action": "relocate_component",
+                    "type": "COMPONENT",
+                    "id": pid,
+                    "designator": des,
+                    "dx_mm": dx_mm,
+                    "dy_mm": dy_mm,
+                    "ripped_track_count": len(ripped_ids),
+                    "ticket": next_ticket,
+                }
+            )
+            next_ticket += 1
 
     try:
         original_text = epcb2_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
@@ -114,9 +258,11 @@ def writeback_project(
             prefix = stripped + "\n"
         else:
             prefix = stripped + "|\n"
+
+        body = "|\n".join(records_to_append)
         tmp_path = epcb2_path.with_suffix(".epcb2.tmp")
         with tmp_path.open("w", encoding="utf-8", newline="\n") as f:
-            f.write(prefix + new_record)
+            f.write(prefix + body)
         tmp_path.replace(epcb2_path)
 
         fmt_res: dict[str, Any] | None = None
@@ -140,7 +286,7 @@ def writeback_project(
                 )
 
         return {
-            "status": "committed",
+            "status": "committed" if run_cli_verify else "committed_unverified",
             "level": level,
             "project_path": str(project_path),
             "epcb2_path": str(epcb2_path),

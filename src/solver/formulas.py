@@ -53,12 +53,15 @@ def compute_cutout_tolerance_stackup(
     """Rule C01: Datum-aware cutout tolerance stackup (Worst-Case & RSS).
 
     Invariants enforced:
+    - G_safety >= G_safety_min_mm (0.20 mm) is required to pass C01.
     - G_safety and delta_float (Mode A) are deterministic terms OUTSIDE sqrt() in RSS.
     - No double counting across mutually exclusive datum models.
     """
     constraints = load_constraints()
     profiles = constraints["process_profiles"]
     datum_models = constraints["tolerance_datum_models"]
+    c01_rule = next(r for r in constraints["rules"] if r["rule_id"] == "C01")
+    g_safety_min = float(c01_rule["thresholds"]["G_safety_min_mm"])
 
     if process not in profiles:
         raise ValueError(f"Unknown process profile: {process!r}")
@@ -126,7 +129,8 @@ def compute_cutout_tolerance_stackup(
     applied_mm = threshold_mm if design_half_clearance_mm is None else _require_non_negative(
         "design_half_clearance_mm", design_half_clearance_mm
     )
-    passed = applied_mm + FLOAT_ABS_TOL_MM >= threshold_mm
+    g_safety_ok = g_safety + FLOAT_ABS_TOL_MM >= g_safety_min
+    passed = g_safety_ok and (applied_mm + FLOAT_ABS_TOL_MM >= threshold_mm)
 
     return {
         "rule_id": "C01",
@@ -134,6 +138,7 @@ def compute_cutout_tolerance_stackup(
         "process": process,
         "selected_mode": selected_mode,
         "G_safety_mm": round(g_safety, 6),
+        "G_safety_min_mm": round(g_safety_min, 6),
         "deterministic_terms_mm": {k: round(v, 6) for k, v in det_terms.items()},
         "rss_terms_mm": {k: round(v, 6) for k, v in rss_terms.items()},
         "G0_wc_mm": round(g0_wc, 6),
@@ -157,8 +162,9 @@ def check_snap_fit_deflection(
     """Rule A19: Cantilever snap-fit deflection & process-bound allowable strain.
 
     Formula: y_allow = k * (eps_allow_pct / 100.0) * (L_mm ** 2) / t_root_mm
-    - Illegal inputs (L <= 0, t_root <= 0, y_actual < 0, non-finite, k not in {0.67, 1.09})
-      raise MechEDAError(ERR_PROCESS_CONSTRAINT_BLOCKER).
+    - Illegal inputs (L <= 0, t_root <= 0, y_actual < 0, non-finite, k not in {0.67, 1.09},
+      eps_allow_pct outside process material range, or float overflow) raise
+      MechEDAError(ERR_PROCESS_CONSTRAINT_BLOCKER).
     - Valid inputs with y_actual > y_allow + 1e-9 return verdict='fail' (not exception).
     """
     constraints = load_constraints()
@@ -212,12 +218,41 @@ def check_snap_fit_deflection(
     proc_rule = rule_def["thresholds_by_process"][process]
     severity = rule_def.get("severity_by_process", {}).get(process, rule_def["severity"])
 
-    eps_pct = (
-        float(proc_rule["eps_allow_pct"])
-        if eps_allow_pct is None
-        else _require_positive("eps_allow_pct", eps_allow_pct)
-    )
-    y_allow = k * (eps_pct / 100.0) * (L * L) / t_root
+    eps_min, eps_max = proc_rule["eps_allow_range_pct"]
+    if eps_allow_pct is None:
+        eps_pct = float(proc_rule["eps_allow_pct"])
+    else:
+        try:
+            eps_pct = _require_positive("eps_allow_pct", eps_allow_pct)
+        except ValueError as exc:
+            raise MechEDAError(
+                ErrorCode.ERR_PROCESS_CONSTRAINT_BLOCKER,
+                f"Illegal A19 eps_allow_pct: {exc}",
+                details={"rule_id": "A19", "eps_allow_pct": eps_allow_pct},
+            ) from exc
+        if not (float(eps_min) - FLOAT_ABS_TOL_MM <= eps_pct <= float(eps_max) + FLOAT_ABS_TOL_MM):
+            raise MechEDAError(
+                ErrorCode.ERR_PROCESS_CONSTRAINT_BLOCKER,
+                f"A19 eps_allow_pct={eps_pct}% outside process '{process}' material bounds [{eps_min}%, {eps_max}%].",
+                details={"rule_id": "A19", "process": process, "eps_allow_pct": eps_pct, "allowed_range_pct": [eps_min, eps_max]},
+            )
+
+    try:
+        y_allow = k * (eps_pct / 100.0) * (L * L) / t_root
+    except OverflowError as exc:
+        raise MechEDAError(
+            ErrorCode.ERR_PROCESS_CONSTRAINT_BLOCKER,
+            "A19 deflection computation overflowed floating-point range.",
+            details={"rule_id": "A19", "L_mm": L, "t_root_mm": t_root},
+        ) from exc
+
+    if not math.isfinite(y_allow):
+        raise MechEDAError(
+            ErrorCode.ERR_PROCESS_CONSTRAINT_BLOCKER,
+            f"A19 deflection result is non-finite ({y_allow!r}).",
+            details={"rule_id": "A19", "L_mm": L, "t_root_mm": t_root},
+        )
+
     margin = y_allow - y_actual
     passed = y_actual <= y_allow + FLOAT_ABS_TOL_MM
 
@@ -249,10 +284,7 @@ def compute_conduction_thermal_resistance(
     area_mm2: float,
     k_w_per_mk: float,
 ) -> float:
-    """Compute 1D conduction thermal resistance R_cond [K/W] with explicit mm -> m SI conversion.
-
-    R_cond = (t_mm * 1e-3) / (k * (A_mm2 * 1e-6)) = (1000.0 * t_mm) / (k * A_mm2)
-    """
+    """Compute 1D conduction thermal resistance R_cond [K/W] with explicit mm -> m SI conversion."""
     t = _require_positive("thickness_mm", thickness_mm)
     area = _require_positive("area_mm2", area_mm2)
     k = _require_positive("k_w_per_mk", k_w_per_mk)
@@ -313,7 +345,13 @@ def solve_thermal_network(
     h_conv_w_m2k: float = 10.0,
     effective_conv_area_mm2: float = 2500.0,
 ) -> dict[str, Any]:
-    """Rules D01 & D02: Lumped 1D thermal resistance network with strict SI mm -> m conversion."""
+    """Rules D01 & D02: Coupled lumped thermal resistance network with shared enclosure convection node.
+
+    - Shared outer shell temperature: T_shell_outer = T_amb + P_total * R_conv
+    - Per-source case temperature:    T_case_i = T_shell_outer + P_i * (R_tim_i + R_shell_i)
+    - Per-source junction temp:       T_j_i = T_case_i + P_i * R_jc_i
+    - D01 requires BOTH T_j_i <= T_j_max_i - 15.0 AND T_case_i <= T_op_max_i - 10.0.
+    """
     constraints = load_constraints()
     profile = constraints["process_profiles"][process]
     k_shell = float(profile["thermal_conductivity_w_per_mk"])
@@ -325,43 +363,50 @@ def solve_thermal_network(
     pad_check = check_thermal_pad_compression(tim_free_thickness_mm, tim_compressed_thickness_mm)
     r_conv = compute_convection_thermal_resistance(effective_conv_area_mm2, h_conv_w_m2k)
 
+    total_power_w = sum(_require_non_negative("power_w", s.get("power_w", 0.0)) for s in sources)
+    t_shell_outer_common = t_amb + total_power_w * r_conv
+
     solved_sources: list[dict[str, Any]] = []
     d01_pass = True
-    d02_pass = True
-    max_outer_temp = t_amb
+    d02_pass = (t_shell_outer_common <= max_surface_c + FLOAT_ABS_TOL_MM) if sources else True
 
     for src in sources:
         designator = str(src["designator"])
         power_w = _require_non_negative("power_w", src.get("power_w", 0.0))
         r_jc = _require_non_negative("r_jc_k_w", src.get("r_jc_k_w", 5.0))
         t_j_max = _require_finite("t_j_max_c", src.get("t_j_max_c", 125.0))
+        t_op_max = _require_finite("t_op_max_c", src.get("t_op_max_c", 85.0))
         area_mm2 = _require_positive("package_top_area_mm2", src.get("package_top_area_mm2", 100.0))
+        p_rated = src.get("power_rated_w")
+        if p_rated is not None:
+            p_rated = _require_positive("power_rated_w", p_rated)
 
         r_tim = compute_conduction_thermal_resistance(tim_compressed_thickness_mm, area_mm2, tim_k_w_mk)
         r_shell = compute_conduction_thermal_resistance(t_shell, area_mm2 * 2.0, k_shell)
-        r_total = r_jc + r_tim + r_shell + r_conv
+        r_total_local = r_jc + r_tim + r_shell + r_conv
 
-        t_shell_outer = t_amb + power_w * r_conv
-        t_case = t_amb + power_w * (r_tim + r_shell + r_conv)
-        t_junction = t_amb + power_w * r_total
+        t_case = t_shell_outer_common + power_w * (r_tim + r_shell)
+        t_junction = t_case + power_w * r_jc
 
         if t_junction > (t_j_max - 15.0) + FLOAT_ABS_TOL_MM:
             d01_pass = False
-        if t_shell_outer > max_surface_c + FLOAT_ABS_TOL_MM:
-            d02_pass = False
-        max_outer_temp = max(max_outer_temp, t_shell_outer)
+        if t_case > (t_op_max - 10.0) + FLOAT_ABS_TOL_MM:
+            d01_pass = False
 
         solved_sources.append(
             {
                 "designator": designator,
                 "power_w": round(power_w, 4),
+                "power_rated_w": round(p_rated, 4) if p_rated is not None else None,
                 "r_cond_tim_k_per_w": round(r_tim, 4),
                 "r_cond_shell_k_per_w": round(r_shell, 4),
                 "r_conv_k_per_w": round(r_conv, 4),
-                "r_total_k_per_w": round(r_total, 4),
+                "r_total_k_per_w": round(r_total_local, 4),
                 "t_junction_est_c": round(t_junction, 2),
                 "t_case_est_c": round(t_case, 2),
-                "t_shell_outer_est_c": round(t_shell_outer, 2),
+                "t_shell_outer_est_c": round(t_shell_outer_common, 2),
+                "t_j_max_c": round(t_j_max, 2),
+                "t_op_max_c": round(t_op_max, 2),
                 "pad_compression_pct": pad_check["pad_compression_pct"],
             }
         )
@@ -369,10 +414,11 @@ def solve_thermal_network(
     return {
         "enabled": bool(solved_sources),
         "ambient_temp_c": round(t_amb, 2),
-        "max_shell_surface_temp_c": round(max_outer_temp, 2) if solved_sources else None,
+        "total_power_w": round(total_power_w, 4),
+        "max_shell_surface_temp_c": round(t_shell_outer_common, 2) if solved_sources else None,
         "sources": solved_sources,
-        "d01_verdict": "pass" if d01_pass else "fail",
-        "d02_verdict": "pass" if d02_pass else "fail",
+        "d01_verdict": ("pass" if d01_pass else "fail") if solved_sources else "na",
+        "d02_verdict": ("pass" if d02_pass else "fail") if solved_sources else "na",
         "d02_threshold_c": max_surface_c,
         "d03_pad_check": pad_check,
     }
@@ -410,14 +456,17 @@ def check_trace_ampacity_ipc2152(
     is_external: bool = True,
     safety_factor: float = 1.15,
 ) -> dict[str, Any]:
-    """Rule E06: IPC-2221/2152 conservative trace ampacity check (mm & A only)."""
+    """Rule E06: Conservative IPC-2221/IPC-2152 baseline ampacity check (mm & A only).
+
+    Uses the conservative IPC-2221 still-air empirical power law (k=0.048 external / 0.024 internal,
+    which bounds IPC-2152 conservative still-air traces without adjacent copper planes).
+    """
     w_mm = _require_positive("width_mm", width_mm)
     oz = _require_positive("copper_oz", copper_oz)
     i_act = _require_non_negative("current_actual_a", current_actual_a)
     dt = _require_positive("delta_t_c", delta_t_c)
     sf = _require_positive("safety_factor", safety_factor)
 
-    # Convert mm * (oz * 0.035 mm/oz) -> mil^2 cross-section for IPC empirical power law
     thickness_mm = oz * 0.0348
     area_mm2 = w_mm * thickness_mm
     area_mil2 = area_mm2 / (0.0254 * 0.0254)
@@ -427,6 +476,7 @@ def check_trace_ampacity_ipc2152(
     passed = i_max_a + FLOAT_ABS_TOL_MM >= required_a
     return {
         "rule_id": "E06",
+        "model": "ipc2221_conservative_baseline_for_ipc2152",
         "width_mm": round(w_mm, 4),
         "copper_oz": round(oz, 3),
         "is_external": is_external,
@@ -438,9 +488,9 @@ def check_trace_ampacity_ipc2152(
 
 
 def audit_unit_consistency(payload: dict[str, Any]) -> dict[str, Any]:
-    """Rule E07: Verify serialized payload uses standard mm units and no mil keys."""
+    """Rule E07: Verify serialized payload uses standard mm units and no mil keys or unit='mil'."""
     units = payload.get("units", {})
-    length_ok = units.get("length") == "mm"
+    length_ok = (units.get("length") == "mm") if units else True
     offending_keys: list[str] = []
 
     def _walk(obj: Any, prefix: str = "") -> None:
@@ -450,6 +500,8 @@ def audit_unit_consistency(payload: dict[str, Any]) -> dict[str, Any]:
                 kl = k.lower()
                 if kl.endswith("_mil") or kl.endswith("_mils") or kl == "mil":
                     offending_keys.append(key_path)
+                if kl == "unit" and isinstance(v, str) and v.lower() in {"mil", "mils", "10mil"}:
+                    offending_keys.append(f"{key_path}={v}")
                 _walk(v, key_path)
         elif isinstance(obj, list):
             for idx, item in enumerate(obj):
@@ -460,6 +512,6 @@ def audit_unit_consistency(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "rule_id": "E07",
         "verdict": "pass" if passed else "fail",
-        "length_unit": units.get("length"),
+        "length_unit": units.get("length") if units else None,
         "offending_keys": offending_keys,
     }

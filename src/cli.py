@@ -15,19 +15,19 @@ from mecheda.cad import build_enclosure_cad, verify_build_artifacts
 from mecheda.eda import check_lceda_doctor, extract_board_features, writeback_project
 from mecheda.errors import ErrorCode, MechEDAError
 from mecheda.solver import load_case_override, solve_enclosure
-from mecheda.solver.rules import sha256_file
+from mecheda.solver.rules import load_json_strict, sha256_file
 
 
 def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
     tmp.replace(path)
 
 
 def _emit(payload: dict[str, Any], as_json: bool, summary: str) -> None:
     if as_json:
-        print(json.dumps(payload, ensure_ascii=False))
+        print(json.dumps(payload, ensure_ascii=False, allow_nan=False))
     else:
         print(summary)
 
@@ -47,11 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command")
 
-    # doctor
     p_doc = subparsers.add_parser("doctor", help="Check Python, build123d, and lceda-pro CLI readiness.")
     p_doc.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
-    # extract
     p_ext = subparsers.add_parser("extract", help="Extract normalized board_features.json from .eprj3.")
     p_ext.add_argument("project", type=Path, help="Path to .eprj3 project file.")
     p_ext.add_argument("--out", type=Path, required=True, help="Output board_features.json path.")
@@ -59,7 +57,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_ext.add_argument("--override", type=Path, default=None, help="Optional case_override.yaml path.")
     p_ext.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
-    # solve
     p_sol = subparsers.add_parser("solve", help="Solve tolerance stackup, thermal, and process constraints.")
     p_sol.add_argument("board_features", type=Path, help="Input board_features.json path.")
     p_sol.add_argument(
@@ -78,14 +75,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_sol.add_argument("--out", type=Path, required=True, help="Output shell_spec.json path.")
     p_sol.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
-    # build-cad
     p_cad = subparsers.add_parser("build-cad", help="Generate single-part STL/STEP shells and assembly STEP via build123d.")
     p_cad.add_argument("board_features", type=Path, help="Input board_features.json path.")
     p_cad.add_argument("shell_spec", type=Path, help="Input shell_spec.json path.")
     p_cad.add_argument("--out-dir", type=Path, required=True, help="Output directory for CAD files and run_manifest.json.")
     p_cad.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
-    # verify
     p_ver = subparsers.add_parser("verify", help="Compute 3D boolean interference volume and verify E09 consistency.")
     p_ver.add_argument("manifest", type=Path, help="Input run_manifest.json path.")
     p_ver.add_argument("board_features", type=Path, help="Input board_features.json path.")
@@ -93,13 +88,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--out", type=Path, required=True, help="Output rule_check_report.json path.")
     p_ver.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
-    # writeback
     p_wb = subparsers.add_parser("writeback", help="Safely write Level 1/2 constraints back to .eprj3 with DRC.")
     p_wb.add_argument("project", type=Path, help="Path to .eprj3 project file.")
     p_wb.add_argument("shell_spec", type=Path, help="Input shell_spec.json path.")
     p_wb.add_argument("--level", type=int, default=1, choices=(1, 2), help="Writeback safety tier (1 or 2).")
     p_wb.add_argument("--allow-ripup", action="store_true", help="Authorize local fanout rip-up for Level 2 on routed PCB.")
-    p_wb.add_argument("--skip-cli-verify", action="store_true", help="Skip live lceda-pro format validate/DRC (offline disk mode).")
+    p_wb.add_argument("--moves", type=str, default=None, help="JSON list of Level 2 component moves: [{\"designator\":\"J1\",\"dx_mm\":2,\"dy_mm\":0}].")
+    p_wb.add_argument("--skip-cli-verify", action="store_true", help="Offline disk mode (skips live lceda-pro DRC; marks status committed_unverified).")
     p_wb.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
     return parser
@@ -163,12 +158,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "solve":
-            if not args.board_features.exists():
-                raise MechEDAError(
-                    ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
-                    f"board_features.json not found: {args.board_features}",
-                )
-            bf = json.loads(args.board_features.read_text(encoding="utf-8"))
+            bf = load_json_strict(args.board_features)
             ov = load_case_override(args.override)
             spec = solve_enclosure(
                 bf,
@@ -201,8 +191,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "build-cad":
-            bf = json.loads(args.board_features.read_text(encoding="utf-8"))
-            ss = json.loads(args.shell_spec.read_text(encoding="utf-8"))
+            bf = load_json_strict(args.board_features)
+            ss = load_json_strict(args.shell_spec)
             manifest = build_enclosure_cad(
                 bf,
                 ss,
@@ -246,19 +236,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0 if report["overall_status"] != "failed" else 1
 
         if args.command == "writeback":
-            ss = json.loads(args.shell_spec.read_text(encoding="utf-8"))
+            ss = load_json_strict(args.shell_spec)
+            moves = None
+            if args.moves:
+                moves = json.loads(args.moves)
+                if not isinstance(moves, list):
+                    raise MechEDAError(
+                        ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+                        "--moves must be a JSON array of move objects.",
+                    )
             res = writeback_project(
                 args.project,
                 ss,
                 level=args.level,
                 allow_ripup=args.allow_ripup,
                 run_cli_verify=not args.skip_cli_verify,
+                component_moves=moves,
             )
             payload = {"command": "writeback", **res}
             _emit(
                 payload,
                 as_json,
-                f"Level {args.level} writeback committed to {res['epcb2_path']} "
+                f"Level {args.level} writeback ({res['status']}) -> {res['epcb2_path']} "
                 f"(backups: {', '.join(res['backup_files'])}).",
             )
             return 0
@@ -270,6 +269,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print(f"{exc}\nRemediation: {exc.remediation}", file=sys.stderr)
         return exc.exit_code
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError, OSError) as exc:
+        wrapped = MechEDAError(
+            ErrorCode.ERR_SCHEMA_VALIDATION_FAILED,
+            f"Unexpected input or runtime error ({type(exc).__name__}): {exc}",
+            details={"exception_type": type(exc).__name__},
+        )
+        if as_json:
+            print(json.dumps(wrapped.to_dict(), ensure_ascii=False), file=sys.stderr)
+        else:
+            print(f"{wrapped}\nRemediation: {wrapped.remediation}", file=sys.stderr)
+        return wrapped.exit_code
 
 
 if __name__ == "__main__":

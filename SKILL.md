@@ -70,7 +70,7 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 
 ## 2. 确定性流水线操作与参数归属（CLI ↔ MCP 映射）
 
-> **实现进度声明**：当前处于 P5.1 脚手架阶段，CLI 参数骨架与 8 类错误码已就绪；`extract / solve / build-cad / verify / writeback` 业务实现与 `shell_spec` / `rule_check_report` Schema 冻结在 **P6** 落地，MCP Server 封装在 **P7** 落地。
+> **实现进度声明**：当前处于 **P6.2（垂直切片已完成并通过红队加固）**，`extract / solve / build-cad / verify / writeback / doctor` 离线 CLI 业务实现及三份冻结 Schema（`board_features` / `shell_spec` / `rule_check_report`）均已落地；MCP Server 封装与三大工程案例将在 **P7** 落地。
 
 | 阶段 | 离线确定性 CLI 命令（含开关归属） | 规划 MCP 工具名（P7） | 核心职责 |
 | :--- | :--- | :--- | :--- |
@@ -78,7 +78,7 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 | 2. 求解 | `mecheda solve board_features.json --process <proc> [--goal <goal>] [--override case_override.yaml] --out shell_spec.json [--json]` | `mecheda_solve` | 加载 `docs/constraints_v1.json` 与 `docs/04_sw_preferences.md`，确定性计算分基准公差链（Worst-Case & RSS，`delta_float` 永不入根号）、热阻网络（含 `mm -> m` 换算）与工艺门禁 |
 | 3. 建模 | `mecheda build-cad board_features.json shell_spec.json --out-dir <dir> [--json]` | `mecheda_build_cad` | 以 `pcb_bbox_center + pcb_bottom_face_z0` 坐标系由 `build123d` 生成壳体并输出工艺匹配交付物与 `run_manifest.json`（含 SHA-256） |
 | 4. 校验 | `mecheda verify <dir>/run_manifest.json board_features.json shell_spec.json --out rule_check_report.json [--json]` | `mecheda_verify` | 校验产物 SHA-256 血缘一致，计算精确 B-rep 三维布尔干涉体积、STL 单实体水密检查（`A17`）与三方自洽校验（`E09`） |
-| 5. 回写 | `mecheda writeback <proj.eprj3> shell_spec.json --level <1\|2> [--allow-ripup] [--json]` | `mecheda_writeback` | 写前自动生成 `.eprj3.bak` 备份 → 原子写入 → 校验 `format validate` + `drc_before` vs `drc_after` 差分与变更对象清单；失败自动回滚 |
+| 5. 回写 | `mecheda writeback <proj.eprj3> shell_spec.json --level <1\|2> [--allow-ripup] [--moves <json>] [--skip-cli-verify] [--json]` | `mecheda_writeback` | 校验 `shell_spec` 与工程血缘一致 → 非破坏性备份（首次 `.bak`、后续带时间戳）→ Level 1 写 `REGION` + 数值 `HEIGHT RULE` + `RULE_SELECTOR`，Level 2 执行器件迁移与局部拆线 → 校验 `format validate` + `drc_before/after` 差分（`--skip-cli-verify` 仅作离线盘面模式且状态标 `committed_unverified`） |
 | 0. 诊断 | `mecheda doctor [--json]` | `mecheda_doctor` | 检查 Python、build123d/OCP、`lceda-pro` 版本与就绪状态 |
 
 ---
@@ -87,8 +87,8 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 
 ### 3.1 结构化 JSON 产物
 1. `board_features.json`：**已冻结** Draft 2020-12 Schema（`docs/schemas/board_features.schema.json`，`schema_version: "1.0.0"`）。
-2. `shell_spec.json`（Schema 将在 **P6** 冻结为 `docs/schemas/shell_spec.schema.json`）：包含工艺档位、定位基准、壁厚/止口/螺丝柱/开孔/热柱参数、Worst-Case & RSS 数值及 `source_board_sha256`。
-3. `rule_check_report.json`（Schema 将在 **P6** 冻结为 `docs/schemas/rule_check_report.schema.json`）：逐条 `rule_id` 输出 `verdict (pass | fail | undetermined | na)`、`measured`、`threshold`、`unit`、`gap`、`evidence`，以及顶层 `overall_status (passed | passed_with_warnings | failed)`、覆盖审计记录与工具版本快照。
+2. `shell_spec.json`：**已冻结** Draft 2020-12 Schema（`docs/schemas/shell_spec.schema.json`，`schema_version: "1.0.0"`）：包含工艺档位、定位基准、壁厚/止口/螺丝柱/开孔/法兰/散热格栅参数、Worst-Case & RSS 数值（含 `threshold_mm`/`gap_mm`/`verdict`）及 `source_board_sha256`。
+3. `rule_check_report.json`：**已冻结** Draft 2020-12 Schema（`docs/schemas/rule_check_report.schema.json`，`schema_version: "1.0.0"`）：按 `constraints_v1.json` 全量输出全部 **29 条 `rule_id`** 的 `verdict (pass | fail | undetermined | na)`、`measured`、`threshold`、`unit`（白名单枚举）、`gap`、`evidence`，以及顶层 `overall_status`、覆盖审计记录与工具版本快照。
 4. `run_manifest.json`：记录输入 `.eprj3`、各 JSON、STL 与 STEP 文件的 SHA-256、`constraints_v1.json` 版本、`build123d` / `OCP` / `lceda-pro` 版本及网格离散参数，保证全部产物同源可追溯。
 
 ### 3.2 按工艺区分的 CAD 交付物（禁止不同工艺混用单一 STL）

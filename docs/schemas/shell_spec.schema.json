@@ -263,7 +263,10 @@
         "rss_terms_mm",
         "G0_wc_mm",
         "G0_rss_mm",
-        "selected_half_clearance_mm"
+        "selected_half_clearance_mm",
+        "threshold_mm",
+        "gap_mm",
+        "verdict"
       ],
       "properties": {
         "datum_mode": {
@@ -286,7 +289,10 @@
         },
         "G0_wc_mm": { "type": "number", "minimum": 0 },
         "G0_rss_mm": { "type": "number", "minimum": 0 },
-        "selected_half_clearance_mm": { "type": "number", "minimum": 0 }
+        "selected_half_clearance_mm": { "type": "number", "minimum": 0 },
+        "threshold_mm": { "type": "number", "minimum": 0 },
+        "gap_mm": { "type": "number" },
+        "verdict": { "type": "string", "enum": ["pass", "fail"] }
       }
     },
     "cutouts": {
@@ -339,7 +345,13 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "ambient_temp_c": { "type": "number" },
+        "total_power_w": { "type": "number", "minimum": 0 },
         "max_shell_surface_temp_c": { "type": ["number", "null"] },
+        "d01_verdict": { "type": "string", "enum": ["pass", "fail", "na"] },
+        "d02_verdict": { "type": "string", "enum": ["pass", "fail", "na"] },
+        "vent_slot_width_mm": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "vent_rib_width_mm": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "vent_slot_count": { "type": "integer", "minimum": 0 },
         "sources": {
           "type": "array",
           "items": {
@@ -350,11 +362,14 @@
               "power_w",
               "r_total_k_per_w",
               "t_junction_est_c",
-              "t_shell_outer_est_c"
+              "t_shell_outer_est_c",
+              "t_j_max_c",
+              "t_op_max_c"
             ],
             "properties": {
               "designator": { "type": "string" },
               "power_w": { "type": "number", "minimum": 0 },
+              "power_rated_w": { "type": ["number", "null"], "exclusiveMinimum": 0 },
               "r_cond_tim_k_per_w": { "type": ["number", "null"], "minimum": 0 },
               "r_cond_shell_k_per_w": { "type": ["number", "null"], "minimum": 0 },
               "r_conv_k_per_w": { "type": ["number", "null"], "minimum": 0 },
@@ -362,10 +377,24 @@
               "t_junction_est_c": { "type": "number" },
               "t_case_est_c": { "type": ["number", "null"] },
               "t_shell_outer_est_c": { "type": "number" },
+              "t_j_max_c": { "type": "number" },
+              "t_op_max_c": { "type": "number" },
               "pad_compression_pct": { "type": ["number", "null"] }
             }
           }
         }
+      }
+    },
+    "flange_mount": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["enabled", "ear_width_mm", "ear_length_mm", "ear_thickness_mm", "hole_diameter_mm"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ear_width_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "ear_length_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "ear_thickness_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "hole_diameter_mm": { "type": "number", "exclusiveMinimum": 0 }
       }
     },
     "applied_overrides": {

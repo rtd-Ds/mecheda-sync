@@ -145,7 +145,10 @@
           "verdict": { "type": "string", "enum": ["pass", "fail", "undetermined", "na"] },
           "measured": { "type": ["number", "string", "boolean", "null"] },
           "threshold": { "type": ["number", "string", "boolean", "null"] },
-          "unit": { "type": "string" },
+          "unit": {
+            "type": "string",
+            "enum": ["mm", "deg", "C", "K/W", "W", "A", "mm3", "%", "count", "boolean", "dimensionless"]
+          },
           "gap": { "type": ["number", "null"] },
           "evidence": { "type": "string" }
         }

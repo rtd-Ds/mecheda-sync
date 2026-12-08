@@ -105,11 +105,13 @@ def test_d01_d02_d03_thermal_si_unit_conversion_and_pad_compression() -> None:
 
     net = solve_thermal_network(
         "cnc_alu",
-        [{"designator": "Q1", "power_w": 2.0, "r_jc_k_w": 2.5, "t_j_max_c": 150.0, "package_top_area_mm2": 100.0}],
+        [{"designator": "Q1", "power_w": 2.0, "r_jc_k_w": 2.5, "t_j_max_c": 150.0, "t_op_max_c": 105.0, "package_top_area_mm2": 100.0}],
         ambient_temp_c=25.0,
         shell_thickness_mm=1.5,
+        effective_conv_area_mm2=10000.0,
     )
     assert net["d01_verdict"] == "pass"
+    assert net["d02_verdict"] == "pass"
     assert net["sources"][0]["t_junction_est_c"] > 25.0
 
 
