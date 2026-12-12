@@ -1,0 +1,119 @@
+{
+  "_comment": "MechEDA-Sync negative & degradation interception corpus modeled after easyeda-eprj3-skill/test/corpus/format.json. Each entry mutates a single aspect of a valid baseline project or pipeline input and asserts the exact ERR_* / WARN_* contract.",
+  "schema_version": "1.0.0",
+  "baseline_case": "examples/case1_compact_mcu/project/compact_mcu.eprj3",
+  "cases": [
+    {
+      "id": "err10-missing-outline",
+      "category": "eda_outline",
+      "title": "缺失封闭板框（删除 Layer 11 POLY 图元）",
+      "mutation": "delete_outline",
+      "expected_code": "ERR_INVALID_OR_MISSING_OUTLINE",
+      "expected_exit_code": 10
+    },
+    {
+      "id": "err10-corrupt-epcb2-line",
+      "category": "eda_format",
+      "title": "受损 .epcb2 文本行（严禁静默跳过，必须立即阻断）",
+      "mutation": "corrupt_epcb2_line",
+      "expected_code": "ERR_INVALID_OR_MISSING_OUTLINE",
+      "expected_exit_code": 10
+    },
+    {
+      "id": "err11-fpc-substrate",
+      "category": "geometry_boundary",
+      "title": "FPC 柔性板基材（超出刚性单板支持边界）",
+      "mutation": "fpc_substrate",
+      "expected_code": "ERR_UNSUPPORTED_BOARD_GEOMETRY",
+      "expected_exit_code": 11
+    },
+    {
+      "id": "err11-non-orthogonal-polygon",
+      "category": "geometry_boundary",
+      "title": "斜边异形五边形板框（无 --envelope-box 显式拦截）",
+      "mutation": "angled_polygon_outline",
+      "expected_code": "ERR_UNSUPPORTED_BOARD_GEOMETRY",
+      "expected_exit_code": 11
+    },
+    {
+      "id": "err11-multi-board-panel",
+      "category": "geometry_boundary",
+      "title": "多板拼板（board_count > 1 超出单板支持域）",
+      "mutation": "multi_board_panel",
+      "expected_code": "ERR_UNSUPPORTED_BOARD_GEOMETRY",
+      "expected_exit_code": 11
+    },
+    {
+      "id": "err12-routed-level2-no-ripup",
+      "category": "writeback_safety",
+      "title": "已布线板执行 Level 2 器件移动但未传 --allow-ripup",
+      "mutation": "routed_level2_without_ripup",
+      "expected_code": "ERR_ROUTED_BOARD_UNSAFE_MOVE",
+      "expected_exit_code": 12
+    },
+    {
+      "id": "err13-resin-snapfit-strain-overflow",
+      "category": "process_blocker",
+      "title": "光敏树脂 9000R 卡扣许用应变越界（A19 脆断阻断）",
+      "mutation": "resin_snapfit_out_of_bounds",
+      "expected_code": "ERR_PROCESS_CONSTRAINT_BLOCKER",
+      "expected_exit_code": 13
+    },
+    {
+      "id": "err14-lceda-cli-missing",
+      "category": "cli_availability",
+      "title": "lceda-pro 可执行路径不存在时明确报不可用（retryable=true）",
+      "mutation": "invalid_lceda_cli_path",
+      "expected_code": "ERR_LCEDA_CLI_UNAVAILABLE",
+      "expected_exit_code": 14
+    },
+    {
+      "id": "err15-override-unknown-key",
+      "category": "schema_guard",
+      "title": "case_override.yaml 含未声明未知字段（白名单严格拒绝）",
+      "mutation": "unknown_override_key",
+      "expected_code": "ERR_SCHEMA_VALIDATION_FAILED",
+      "expected_exit_code": 15
+    },
+    {
+      "id": "err15-tampered-lineage-sha256",
+      "category": "lineage_guard",
+      "title": "构建后篡改 shell_spec.json 破坏 SHA-256 血缘链",
+      "mutation": "tamper_shell_spec_after_cad",
+      "expected_code": "ERR_SCHEMA_VALIDATION_FAILED",
+      "expected_exit_code": 15
+    },
+    {
+      "id": "err16-compact-infeasible-tall-comp",
+      "category": "solver_infeasible",
+      "title": "超高固定器件（60 mm）下强制 compact -20% 无可行解",
+      "mutation": "tall_component_compact_infeasible",
+      "expected_code": "ERR_NO_FEASIBLE_SOLUTION",
+      "expected_exit_code": 16
+    },
+    {
+      "id": "err17-cad-bad-out-dir-file",
+      "category": "cad_export",
+      "title": "CAD 输出路径被常规文件占用导致导出阻断",
+      "mutation": "cad_export_path_is_file",
+      "expected_code": "ERR_CAD_EXPORT_FAILED",
+      "expected_exit_code": 17
+    },
+    {
+      "id": "warn-estimated-height-degradation",
+      "category": "degradation_warning",
+      "title": "器件缺失 3D 高度属性触发 WARN_HEIGHT_FALLBACK_ESTIMATED 且门禁最高 passed_with_warnings",
+      "mutation": "missing_component_height",
+      "expected_code": "WARN_HEIGHT_FALLBACK_ESTIMATED",
+      "expected_exit_code": 0
+    },
+    {
+      "id": "warn-ambiguous-interior-connector",
+      "category": "degradation_warning",
+      "title": "板内非贴边接插件触发 WARN_AMBIGUOUS_CONNECTOR 提示人工确认",
+      "mutation": "interior_connector_ambiguous",
+      "expected_code": "WARN_AMBIGUOUS_CONNECTOR",
+      "expected_exit_code": 0
+    }
+  ]
+}

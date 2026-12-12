@@ -157,7 +157,14 @@ def build_enclosure_cad(
     validate_against_schema(board_features, "board_features.schema.json")
     validate_against_schema(shell_spec, "shell_spec.schema.json")
 
-    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise MechEDAError(
+            ErrorCode.ERR_CAD_EXPORT_FAILED,
+            f"Cannot create CAD output directory '{out_dir}': {exc}",
+            details={"out_dir": str(out_dir), "error": str(exc)},
+        ) from exc
     enc = shell_spec["enclosure"]
     lip = shell_spec["split_lip"]
     process = shell_spec["process"]
