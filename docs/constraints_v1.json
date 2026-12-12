@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "document_id": "mecheda-sync-constraints-v1",
-  "updated_at": "2026-12-06",
+  "updated_at": "2026-12-08",
   "description": "Cleaned, process-stratified, 100% machine-computable electromechanical-thermal constraint dictionary for MechEDA-Sync. Derived from DeepSeek rules.json audit with all 5 mandatory engineering errata from docs/01_interfaces_and_rules.md applied.",
   "units": {
     "length": "mm",
@@ -23,9 +23,9 @@
       "wall_thickness_recommended_mm": 2.0,
       "min_feature_mm": 0.8,
       "cutout_pos_tol_mm": 0.20,
-      "linear_tol_pct_over_100mm": 0.2,
+      "linear_tol_pct_over_100mm": 0.3,
       "mating_clearance_min_mm": 0.20,
-      "moving_part_clearance_min_mm": 0.30,
+      "moving_part_clearance_min_mm": 0.50,
       "max_unsupported_overhang_deg": 45.0,
       "snap_fit_allowable_strain_pct": {
         "min": 0.8,
@@ -48,9 +48,9 @@
       "wall_thickness_recommended_mm": 1.8,
       "min_feature_mm": 0.8,
       "cutout_pos_tol_mm": 0.30,
-      "linear_tol_pct_over_100mm": 0.3,
+      "linear_tol_pct_over_100mm": 0.4,
       "mating_clearance_min_mm": 0.25,
-      "moving_part_clearance_min_mm": 0.35,
+      "moving_part_clearance_min_mm": 0.60,
       "max_unsupported_overhang_deg": 90.0,
       "snap_fit_allowable_strain_pct": {
         "min": 3.0,
@@ -458,8 +458,8 @@
       "unit": "mm",
       "check_type": "min_by_process",
       "thresholds_by_process": {
-        "3d_print_resin": { "lip_clearance_min_mm": 0.20, "moving_clearance_min_mm": 0.30 },
-        "3d_print_nylon": { "lip_clearance_min_mm": 0.25, "moving_clearance_min_mm": 0.35 },
+        "3d_print_resin": { "lip_clearance_min_mm": 0.20, "moving_clearance_min_mm": 0.50 },
+        "3d_print_nylon": { "lip_clearance_min_mm": 0.25, "moving_clearance_min_mm": 0.60 },
         "cnc_alu": { "lip_clearance_min_mm": 0.10, "moving_clearance_min_mm": 0.15 },
         "injection_mold": { "lip_clearance_min_mm": 0.15, "moving_clearance_min_mm": 0.25 }
       },

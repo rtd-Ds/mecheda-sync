@@ -204,6 +204,23 @@ def _extract_points_from_path(path: Any) -> list[list[float]]:
     if not tokens:
         return []
 
+    # Handle ['R', x_mil, y_max_mil, w_mil, h_mil, ...] (anchor = min-x / max-y corner, h extends toward -y)
+    if isinstance(tokens[0], str) and tokens[0].upper() == "R" and len(tokens) >= 5:
+        try:
+            rx = float(tokens[1]) * MIL_TO_MM
+            ry_top = float(tokens[2]) * MIL_TO_MM
+            rw = float(tokens[3]) * MIL_TO_MM
+            rh = float(tokens[4]) * MIL_TO_MM
+            ry_bot = ry_top - rh
+            return [
+                [rx, ry_bot],
+                [rx + rw, ry_bot],
+                [rx + rw, ry_top],
+                [rx, ry_top],
+            ]
+        except (ValueError, TypeError):
+            return []
+
     # Handle ['CIRCLE', cx_mil, cy_mil, r_mil]
     if isinstance(tokens[0], str) and tokens[0].upper() == "CIRCLE" and len(tokens) >= 4:
         try:
@@ -225,7 +242,7 @@ def _extract_points_from_path(path: Any) -> list[list[float]]:
         if isinstance(tok, str):
             cmd = tok.upper()
             i += 1
-            if cmd == "ARC" and i + 2 < n:
+            if cmd in {"ARC", "CARC"} and i + 2 < n:
                 if isinstance(tokens[i + 1], (int, float)) and isinstance(tokens[i + 2], (int, float)):
                     pts.append([float(tokens[i + 1]) * MIL_TO_MM, float(tokens[i + 2]) * MIL_TO_MM])
                 i += 3
@@ -886,13 +903,19 @@ def extract_board_features(
                 for h_val in height_rules_mm.values():
                     region_max_h[reg_id] = h_val
 
-    rule_type_map = {
+    rule_type_map: dict[Any, str] = {
         2: "NO_COMPONENTS",
         5: "NO_WIRES",
         6: "NO_FILLS",
         7: "NO_POURS",
         8: "NO_INNER_ELECTRICAL_LAYERS",
         9: "FOLLOW_REGION_RULE",
+        "COMPONENT": "NO_COMPONENTS",
+        "TRACK": "NO_WIRES",
+        "VIA": "NO_WIRES",
+        "FILL": "NO_FILLS",
+        "COPPER": "NO_POURS",
+        "PLANE": "NO_INNER_ELECTRICAL_LAYERS",
     }
     keepout_regions: list[dict[str, Any]] = []
     for (rtype, rid), rec in pcb.items():
@@ -904,7 +927,11 @@ def extract_board_features(
         lid = int(rec.get("layerId", 1))
         side = "top" if lid == 1 else ("bottom" if lid == 2 else "both")
         raw_rtypes = rec.get("prohibitType") or rec.get("ruleType") or []
-        mapped = [rule_type_map[r] for r in raw_rtypes if r in rule_type_map]
+        mapped: list[str] = []
+        for r in raw_rtypes:
+            key = r.upper() if isinstance(r, str) else r
+            if key in rule_type_map and rule_type_map[key] not in mapped:
+                mapped.append(rule_type_map[key])
         keepout_regions.append(
             {
                 "region_id": rid,

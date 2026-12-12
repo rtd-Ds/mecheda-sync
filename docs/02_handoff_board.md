@@ -7,7 +7,7 @@
 ## 一、 当前状态总览
 
 - **当前阶段**：**阶段 1 · P6 已完成（`shell_spec` & `rule_check_report` Schema 冻结、`src/solver` 核心公式 + 黄金单测、`src/eda` + `src/cad` + CLI 全链路实现，并在真实 `BLDC_Controller.eprj3` 上跑通 `extract -> solve -> build-cad -> verify(0.00 mm³) -> Level 1 writeback(format validate error=0)` 垂直切片），下一优先进入 `P7`（三大工程案例 + 异常拦截证据集 + MCP Server）**
-- **最近更新时间**：2026-12-07
+- **最近更新时间**：2026-12-12
 - **已完成事项**：
   - [x] 立项申报书定稿并通过赛事官方立项审核（2026-12-07 12:26:39）
   - [x] Antigravity 双池模型省额度分工策略确定（见 `AGENTS.md`）
@@ -180,3 +180,37 @@
 - **遗留问题 / 风险**：
   - 注塑工艺的斜壁拔模特征与 Z 轴射线倒扣分析器（`A04/A05/A15/A20`）目前如实报告 `fail/undetermined`，后续按需在 P7 扩展或保持 `3d_print_resin / 3d_print_nylon / cnc_alu` 为主力交付工艺。
 - **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`** 引用 `@AGENTS.md`、`@docs/02_handoff_board.md` 与 `@docs/00_proposal.md` 正式进入 **P7（三大独立工程案例 + 异常拦截证据集 + `src/mcp` 标准 MCP Server 封装）**。
+
+### [2026-12-08 09:18] 参考资料归档骨架（`docs/references/`）与 `.gitignore` 隔离配置
+- **使用模型**：Gemini 4 Hydrogen (High)
+- **修改文件**：`.gitignore`、`docs/references/00_README.md`、`docs/references/collect_refs.ps1`、`docs/references/{01_eprj3_samples,02_easyeda_api,03_jlc_process,04_datasheets,05_competition}/README.md`、`docs/02_handoff_board.md`
+- **完成内容**：
+  - 建立 `docs/references/` 五大分类归档目录，并在 `00_README.md` 中预置与 `docs/constraints_v1.json`、`docs/03_eprj3_probe_notes.md` 对齐的参数出处与事实核对总表（含 API 符号防幻觉铁律、`RθJC` vs `RθJA` 区分、日期版次纪律）；
+  - 在 `.gitignore` 中全面屏蔽第三方大体积 PDF、商业 Datasheet、`.eprj*`/`.epcb*`/`.esch*` 样本、压缩包、网页 HTML/截图及 `02_easyeda_api/` 下克隆的外部仓库，防止版权/大文件误推公开仓；
+  - 编写可一键执行的 `docs/references/collect_refs.ps1`（自动克隆 5 个官方/竞品 GitHub 仓库、抓取可直连的工艺/API 文档、扫描本机 `.eprj*` 样本并导出 `lceda-pro doc` 离线索引）。
+- **遗留问题 / 风险**：
+  - 待用户运行 `collect_refs.ps1` 并放入浏览器另存的动态页面（如赛事页/规格书/异形与拼板异常 `.eprj3` 样本）后，一次性执行事实核对并将实测字段与官方出处同步进 `constraints_v1.json` 与代码。
+- **下一窗口建议**：将收集到的第一批资料放入 `docs/references/` 对应子目录后，用 **`Gemini 4 Hydrogen (High)`** 或 **`Gemini 4 Neon (Medium)`** 执行一次性事实核对，随后转入 **P7** 主体开发。
+
+### [2026-12-08 09:52] 第一批参考资料自动采集与官方参数/格式事实核对同步
+- **使用模型**：Gemini 4 Hydrogen (High)
+- **修改文件**：`docs/references/{00_README.md,collect_refs.ps1,02_easyeda_api/README.md}`、`docs/constraints_v1.json`、`src/eda/epcb2_parser.py`、`tests/test_redteam_regressions.py`、`docs/02_handoff_board.md`
+- **完成内容**：
+  - 成功执行 `docs/references/collect_refs.ps1`：拉取并同步 `easyeda-eprj3-format`、`easyeda-eprj3-skill`、`easyeda-api-skill`、`extension-dev-skill`、`electronic-design-skills-toolkit`、`easyboard` 6 个仓库，下载 `LCEDA-Pro-Tutorial_v2.1.x`、`how-to-start-for-ai` 及 10 份嘉立创官网工艺/材料页面（并提取为纯文本），发现本机 9 份 `.eprj*` 工程（含 `示例工程_FPC补强设计.eprj2`、`BCM_Controller.eprj2` 等），并导入 `D:\lceda-pro\lceda-pro\docs\` 及 `lceda-pro doc` 输出；
+  - **官方工艺参数核对与偏差同步**（更新至 `docs/constraints_v1.json` 与 `docs/references/00_README.md`）：
+    - 依据 `jlc3dp_design_guideline`（2026-11-04）、`9000R`（2025-10-27）、`PA12-HP`（2026-07-30）及 `40026`（2026-05-18）修正 4 处偏差：`3d_print_resin` 大尺寸线性公差 `0.2% -> 0.3%`、活动件间隙 `0.30 -> 0.50 mm`；`3d_print_nylon` 大尺寸线性公差 `0.3% -> 0.4%`、活动件间隙 `0.35 -> 0.60 mm`；同时完成 `A02`/`A17`/`B04`/`B09`/`C02` 官网原文逐条对照；
+  - **官方 `.epcb2` 格式核对与解析器修复**：对照 `easyeda-eprj3-skill/docs/format-reference.md` 与 `easyeda-eprj3-format/example/eprj3-example` 修复 `src/eda/epcb2_parser.py` 缺失 `["R", x, y, w, h, ...]` 矩形路径、`CARC` 圆弧与字符串 `prohibitType` 枚举的隐患，实测直接跑通官方 `eprj3-example.eprj3`（`37.465 x 23.876 mm`、12 器件），`pytest` **33/33 全绿**。
+- **遗留问题 / 风险**：
+  - `easyeda-format-skill` 克隆因偶发 GitHub TLS 握手失败待按需重跑；`05_competition/`（活动页/FAQ 浏览器保存）、`04_datasheets/`（案例器件规格书与 3D STEP）、`01_eprj3_samples/`（异形/拼板/FPC 异常 `.eprj3` 样本）待手动补齐后做第二轮器件级热阻/接插件包络核对。
+- **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`** 引用 `@AGENTS.md`、`@docs/02_handoff_board.md`、`@docs/references/00_README.md` 正式进入 **P7（三大独立工程案例 + 异常拦截证据集 + `src/mcp` 标准 MCP Server 封装）**；若后续补入器件 Datasheet/异常 `.eprj3` 样本，顺手补填 `00_README.md` 3.3–3.4 节。
+
+### [2026-12-12 22:05] 第二批参考资料（赛事规则 PDF、`C15077` 规格书、`.epro2` 样本）核对归档
+- **使用模型**：Gemini 4 Hydrogen (Medium)
+- **修改文件**：`docs/references/00_README.md`、`docs/02_handoff_board.md`
+- **完成内容**：
+  - **赛事规则与竞品定位终审（`05_competition/` + `easyboard`）**：完整核对活动页 PDF（8 页）与 2026-12-07 更新版 FAQ PDF（10 页），固化交付铁律：赛期 `2026-12-03 – 2027-02-12`、GitHub 唯一公开托管、中文 `README.md` + 验收指标表 + 连续 Commit + `>=3` 可运行测试案例 + 含异常处理的演示视频 + 必带 `#嘉立创EDA AI生态热身赛` 标签 + 工具生态离线可用性要求；并与 `easyboard` 明确差异化边界；
+  - **器件与热参数第二轮核对（`04_datasheets/` + Web）**：从用户放入的 `C15077`（`L7805CD2T-TR`, ST `DS0422 Rev 36`）实读抽出 `D²PAK` `RθJC = 3 °C/W`、`RθJA = 62.5 °C/W`、`T_OP = 0~125 °C`、`A = 4.40–4.60 mm`；在线核对 NXP `TJA1050T`（`T_vj = 150 °C`、`Rθ(vj-s) = 50 K/W`）与 Laird `Tflex 300`（`k = 1.2 W/(m·K)`、`25 Shore 00`）并同步进 `docs/references/00_README.md` 3.3–3.4 节；
+  - **样本格式排查（`01_eprj3_samples/`）**：解包检查 4 份 `.epro2` 文件，确认其内部为 `.epru` + `project2.json`（非 `.eprj3`/`.epcb2`），后续用于 P7 测试前须由专业版客户端“另存为本地工程（`.eprj3` 目录）”或经 CLI 转换。
+- **遗留问题 / 风险**：
+  - 本轮仅更新文档与索引，无源码改动；`.gitignore` 已确认全量屏蔽 `docs/references/` 下所有新增 `.pdf` / `.epro2` / `_unpacked/` 资产。
+- **下一窗口建议**：用 **`Gemini 4 Neon (Medium)`** 引用 `@AGENTS.md`、`@docs/02_handoff_board.md`、`@docs/references/00_README.md` 正式进入 **P7（三大独立工程案例 + 异常拦截证据集 + `src/mcp` 标准 MCP Server 封装）**。

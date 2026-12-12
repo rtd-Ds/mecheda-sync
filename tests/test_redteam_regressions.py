@@ -215,3 +215,31 @@ def test_rt15_rt17_rt18_override_required_keys_nan_rejection_and_a19_bounds(tmp_
     with pytest.raises(MechEDAError) as exc_ovf:
         check_snap_fit_deflection("3d_print_resin", L_mm=1e308, t_root_mm=1e-308, y_actual_mm=1.0)
     assert exc_ovf.value.code == ErrorCode.ERR_PROCESS_CONSTRAINT_BLOCKER
+
+
+def test_epcb2_rect_outline_and_string_prohibit_type(tmp_path: Path) -> None:
+    """Official eprj3-example uses ['R', x, y, w, h, rx, ry] outlines and string prohibitType arrays."""
+    from mecheda.eda.epcb2_parser import extract_board_features
+
+    proj_dir = tmp_path / "rect_board"
+    pcb_dir = proj_dir / "pcb"
+    pcb_dir.mkdir(parents=True)
+    eprj3 = proj_dir / "rect_board.eprj3"
+    eprj3.write_text('{"name":"rect_board","format":"folder","profile":{"pcbs":{"1":{}}}}', encoding="utf-8")
+
+    epcb2 = pcb_dir / "PCB1.epcb2"
+    lines = [
+        '{"type":"DOCHEAD","ticket":1}||{"docType":"PCB","uuid":"0000000000000001"}|',
+        '{"type":"POLY","ticket":2,"id":"out1"}||{"layerId":11,"width":10,"path":["R",0,940,1475,940,0,0],"polyType":"BOARD_OUTLINE"}|',
+        '{"type":"PAD","ticket":3,"id":"smd1"}||{"layerId":1,"centerX":200,"centerY":200,"hole":{"holeType":"ROUND","width":0,"height":0},"defaultPad":{"padType":"RECT","width":30,"height":30}}|',
+        '{"type":"REGION","ticket":4,"id":"reg1"}||{"layerId":1,"name":"KEEP1","prohibitType":["COMPONENT","TRACK"],"path":[["R",100,400,200,150,0,0]],"regionType":"PROHIBIT"}|',
+    ]
+    epcb2.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    bf = extract_board_features(eprj3)
+    assert abs(bf["board"]["bbox_2d_mm"]["xmax"] - 1475 * 0.0254) < 1e-3
+    assert abs(bf["board"]["bbox_2d_mm"]["ymax"] - 940 * 0.0254) < 1e-3
+    assert len(bf["mounting_holes"]) == 0
+    assert len(bf["keepout_regions"]) == 1
+    assert bf["keepout_regions"][0]["rule_types"] == ["NO_COMPONENTS", "NO_WIRES"]
+
