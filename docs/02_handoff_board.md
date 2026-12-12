@@ -229,3 +229,13 @@
   - 三大案例当前的 `writeback` 验收报告是在 `--skip-cli-verify` 离线模式下生成（状态标 `committed_unverified`），P8 需在本机已登录 `lceda-pro` 环境下实机跑一遍 `drc_before/after` 0 错误验证并刷新证据报告；
   - 尚未绑定 GitHub 远程仓库地址。
 - **下一窗口建议**：用 **`Gemini 4 Hydrogen (Medium)`** 或 **`Neon (Medium)`** 进入 **P8**：先在客户端另存 `.epro2 -> .eprj3` 并在已登录 `lceda-pro` 环境下复跑案例 1–3 实机回写 DRC 验证，再配置 GitHub 远程仓推送并准备 SolidWorks 干涉背书截图与演示视频脚本。
+
+### [2026-12-13 00:08] P8.1 实机 `lceda-pro` DRC 联调与回写单位/属性修复
+- **使用模型**：Gemini 4 Neon (Medium)
+- **修改文件**：`src/eda/lceda_cli.py`、`src/eda/writeback.py`、`docs/02_handoff_board.md`
+- **完成内容**：
+  - 核对 `docs/references/01_eprj3_samples/` 新另存的 3 份真实 `.eprj3` 工程：`BCM_Controller` 正常提取（`132.08×96.52 mm`、89 器件）并通过 `solve -> build-cad -> verify(C03=0.00 mm³, E09=0.0000 mm)`；`示例工程_FPC补强设计` 实机触发 `ERR_UNSUPPORTED_BOARD_GEOMETRY`（5 条斜边、凹面积 `34.8%`）；
+  - 连通实机 `lceda-pro 4.1.126` 无头 DRC，修复 2 处真机级缺陷：① `lceda_cli.py` 对 `open --path` 与 `format validate --file` 统一 `.resolve()` 传绝对路径；② `writeback.py` 将 Level 1 `REGION` 修正为 `regionType="CONSTRAINT"` + `prohibitType=[]`、`RULE (HEIGHT)` 盘面 `maxHeight` 换算为 `mil`，并在 DRC 门禁失败 details 中输出 `drc_after_groups`；
+  - 真机验证 `BCM_Controller` 回写 `format validate error=0`，`drc_after` 从 89 收敛至 **1 条 `Physical Error`**（0 电气/间距/网络错误，证实原生 3D 限高规则生效并自动回滚）；SolidWorks 实测导入 `assembly_check.step` 干涉检查为 **「无干涉」**。
+- **遗留问题 / 风险**：
+  - `柠檬FOC开源邮票孔板` 仍为 `.epro2`，待按需另存为 `.eprj3`；尚未绑定 GitHub 远程仓库地址。

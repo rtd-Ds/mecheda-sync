@@ -147,9 +147,9 @@ def writeback_project(
             "groupId": 0,
             "locked": False,
             "width": 10,
-            "regionType": "NORMAL",
+            "regionType": "CONSTRAINT",
             "name": f"MechEDA_MaxH_{max_comp_height_mm:.2f}mm",
-            "prohibitType": [9],
+            "prohibitType": [],
             "path": [x0_mil, y0_mil, "L", x1_mil, y0_mil, x1_mil, y1_mil, x0_mil, y1_mil, x0_mil, y0_mil],
         },
     )
@@ -158,11 +158,13 @@ def writeback_project(
     )
     next_ticket += 1
 
+    max_comp_height_mil = round(max_comp_height_mm * MM_TO_MIL, 4)
+
     _add_record(
         {"type": "RULE", "id": rule_id, "ticket": next_ticket},
         {
             "ruleState": "CUSTOM",
-            "ruleContext": {"unit": "mm", "maxHeight": max_comp_height_mm},
+            "ruleContext": {"unit": "mm", "maxHeight": max_comp_height_mil},
         },
     )
     changed_objects.append(
@@ -282,7 +284,11 @@ def writeback_project(
                 raise MechEDAError(
                     ErrorCode.ERR_PROCESS_CONSTRAINT_BLOCKER,
                     f"Writeback DRC gate failed (drc_before={before_cnt}, drc_after={after_cnt}); rolled back.",
-                    details={"drc_before": before_cnt, "drc_after": after_cnt},
+                    details={
+                        "drc_before": before_cnt,
+                        "drc_after": after_cnt,
+                        "drc_after_groups": drc_after.get("groups"),
+                    },
                 )
 
         return {

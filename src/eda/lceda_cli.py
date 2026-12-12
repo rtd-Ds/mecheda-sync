@@ -110,7 +110,7 @@ def check_lceda_doctor() -> dict[str, Any]:
 
 def format_validate_file(file_path: Path, *, lenient: bool = True) -> dict[str, Any]:
     """Run `lceda-pro format validate --file <path> [--lenient]` and unwrap JSON summary."""
-    args = ["format", "validate", "--file", str(file_path)]
+    args = ["format", "validate", "--file", str(file_path.resolve())]
     if lenient:
         args.append("--lenient")
     proc = _run_lceda(args, timeout_s=30.0)
@@ -139,7 +139,7 @@ def format_validate_file(file_path: Path, *, lenient: bool = True) -> dict[str, 
 def run_headless_drc(project_path: Path, *, timeout_s: float = 90.0) -> dict[str, Any]:
     """Open .eprj3 headless, activate first PCB, run pcb_Drc.checkDetailed(), and close session."""
     open_proc = _run_lceda(
-        ["open", "--path", str(project_path), "--headless", "true"],
+        ["open", "--path", str(project_path.resolve()), "--headless", "true"],
         timeout_s=45.0,
     )
     out = (open_proc.stdout + "\n" + open_proc.stderr).strip()
