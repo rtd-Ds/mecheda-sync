@@ -70,9 +70,13 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 
 ## 2. 确定性流水线操作与参数归属（CLI ↔ MCP 映射）
 
-> **实现进度声明**：当前处于 **P6.2（垂直切片已完成并通过红队加固）**，`extract / solve / build-cad / verify / writeback / doctor` 离线 CLI 业务实现及三份冻结 Schema（`board_features` / `shell_spec` / `rule_check_report`）均已落地；MCP Server 封装与三大工程案例将在 **P7** 落地。
+> **实现进度声明**：当前处于 **P7（三大工程案例 + 异常拦截证据集 + MCP Server 已落地）**。`extract / solve / build-cad / verify / writeback / doctor / run-case` 离线 CLI 与 7 个标准 MCP 工具（`src/mcp/server.py`，基于官方 MCP Python SDK 2.x `MCPServer`，stdio 传输）均已实现并通过自动化测试。
+>
+> **启动 MCP Server**：`mecheda-mcp`（或 `mecheda mcp` / `python -m mecheda.mcp.server`）。宿主配置示例见 [`docs/mcp_config.example.json`](docs/mcp_config.example.json)。
+>
+> **与官方 `lceda-pro --mcp` 的分工**：`lceda-pro --mcp` 负责原理图/PCB 的实时编辑与原生 DRC；`mecheda-sync` 只负责机电热确定性计算（公差链、热阻网络、3D 干涉、外壳建模与安全回写）。两者可同时挂载到同一 Agent 宿主，互不包装。所有 MCP 工具失败时返回 `{"ok": false, "error": {"code": "ERR_*", ...}}` 结构化错误，不抛出异常。
 
-| 阶段 | 离线确定性 CLI 命令（含开关归属） | 规划 MCP 工具名（P7） | 核心职责 |
+| 阶段 | 离线确定性 CLI 命令（含开关归属） | MCP 工具名 | 核心职责 |
 | :--- | :--- | :--- | :--- |
 | 1. 提取 | `mecheda extract <proj.eprj3> --out board_features.json [--envelope-box] [--override case_override.yaml] [--json]` | `mecheda_extract` | 调用 `lceda-pro` 提取板框/孔/多源 3D 框/连接器/布线状态；将 `geometry_mode`（`exact` 或 `envelope_box`）与输入 `.eprj3` SHA-256 写入 `board_features.json` |
 | 2. 求解 | `mecheda solve board_features.json --process <proc> [--goal <goal>] [--override case_override.yaml] --out shell_spec.json [--json]` | `mecheda_solve` | 加载 `docs/constraints_v1.json` 与 `docs/04_sw_preferences.md`，确定性计算分基准公差链（Worst-Case & RSS，`delta_float` 永不入根号）、热阻网络（含 `mm -> m` 换算）与工艺门禁 |
@@ -80,6 +84,7 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 | 4. 校验 | `mecheda verify <dir>/run_manifest.json board_features.json shell_spec.json --out rule_check_report.json [--json]` | `mecheda_verify` | 校验产物 SHA-256 血缘一致，计算精确 B-rep 三维布尔干涉体积、STL 单实体水密检查（`A17`）与三方自洽校验（`E09`） |
 | 5. 回写 | `mecheda writeback <proj.eprj3> shell_spec.json --level <1\|2> [--allow-ripup] [--moves <json>] [--skip-cli-verify] [--json]` | `mecheda_writeback` | 校验 `shell_spec` 与工程血缘一致 → 非破坏性备份（首次 `.bak`、后续带时间戳）→ Level 1 写 `REGION` + 数值 `HEIGHT RULE` + `RULE_SELECTOR`，Level 2 执行器件迁移与局部拆线 → 校验 `format validate` + `drc_before/after` 差分（`--skip-cli-verify` 仅作离线盘面模式且状态标 `committed_unverified`） |
 | 0. 诊断 | `mecheda doctor [--json]` | `mecheda_doctor` | 检查 Python、build123d/OCP、`lceda-pro` 版本与就绪状态 |
+| 6. 一键案例 | `mecheda run-case examples/<case>/case.yaml --out-dir <dir> [--evidence-dir <dir>] [--skip-cli-verify] [--json]` | `mecheda_run_case` | 按 `case.yaml` 串联 1–5 全流程，输出 `report.md` 验收报告与 `case_summary.json` |
 
 ---
 

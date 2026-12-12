@@ -105,6 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc.add_argument("--skip-cli-verify", action="store_true", help="Skip live lceda-pro CLI verification during writeback.")
     p_rc.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
+    subparsers.add_parser("mcp", help="Run the MechEDA-Sync stdio MCP Server for AI agents.")
+
     return parser
 
 
@@ -286,6 +288,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"E09={summary['e09_max_diff_mm']:.4f} mm | report={args.out_dir / 'report.md'}",
             )
             return 0 if summary["overall_status"] != "failed" else 1
+
+        if args.command == "mcp":
+            from mecheda.mcp.server import main as mcp_main
+
+            return mcp_main()
 
         return 0
     except MechEDAError as exc:

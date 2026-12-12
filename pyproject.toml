@@ -23,6 +23,7 @@ dev = [
 
 [project.scripts]
 mecheda = "mecheda.cli:main"
+mecheda-mcp = "mecheda.mcp.server:main"
 
 [tool.setuptools]
 package-dir = { "mecheda" = "src" }

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "mecheda-sync": {
+      "command": "<REPO_ROOT>/.venv/Scripts/mecheda-mcp.exe",
+      "args": [],
+      "cwd": "<REPO_ROOT>"
+    },
+    "lceda-pro": {
+      "command": "lceda-pro",
+      "args": ["--mcp"]
+    }
+  }
+}
