@@ -1,0 +1,71 @@
+{
+  "case_id": "case1_compact_mcu",
+  "title": "案例 1：最小系统极限缩体（-20% 空间压缩）",
+  "process": "3d_print_resin",
+  "goal": "compact",
+  "datum_mode": "screw_clearance_hole",
+  "overall_status": "passed",
+  "outer_dimensions_mm": [
+    55.6,
+    39.6,
+    8.8
+  ],
+  "outer_volume_mm3": 19375.4,
+  "baseline_volume_delta_pct": -25.66,
+  "G0_wc_mm": 0.7,
+  "G0_rss_mm": 0.5449,
+  "interference_volume_mm3": 0.0,
+  "e09_max_diff_mm": 0.0001,
+  "rules_summary": {
+    "total_rules": 29,
+    "passed": 15,
+    "failed": 0,
+    "undetermined": 0,
+    "na": 14,
+    "blocker_failures": 0,
+    "error_failures": 0,
+    "warning_count": 0
+  },
+  "thermal_max_tj_c": null,
+  "thermal_case_temp_c": null,
+  "writeback_status": "committed_unverified",
+  "steps": [
+    {
+      "step": "extract",
+      "ok": true,
+      "elapsed_s": 0.006,
+      "note": "板框 52.00×36.00 mm，5 器件，4 安装孔，1 连接器"
+    },
+    {
+      "step": "solve_baseline(standard)",
+      "ok": true,
+      "elapsed_s": 0.005,
+      "note": "基线外廓 56.90×40.90×11.20 mm (体积 26064.6 mm³)"
+    },
+    {
+      "step": "solve(3d_print_resin/compact)",
+      "ok": true,
+      "elapsed_s": 0.004,
+      "note": "外廓 55.60×39.60×8.80 mm，C01 WC=0.700 / RSS=0.545 mm"
+    },
+    {
+      "step": "build-cad",
+      "ok": true,
+      "elapsed_s": 0.653,
+      "note": "生成 6 个独立 CAD 工件（单件 STL + 装配 STEP）"
+    },
+    {
+      "step": "verify",
+      "ok": true,
+      "elapsed_s": 0.43,
+      "note": "status=passed，C03=0.000000 mm³，E09 max_diff=0.0001 mm，fail=0"
+    },
+    {
+      "step": "writeback(L1)",
+      "ok": true,
+      "elapsed_s": 0.012,
+      "note": "status=committed_unverified，已生成 .bak 备份"
+    }
+  ],
+  "generated_at": "2026-12-12T14:14:57.882250+00:00"
+}

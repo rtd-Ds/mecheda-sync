@@ -182,7 +182,8 @@ def build_enclosure_cad(
     lip_tip_gap = float(lip["lip_axial_tip_gap_mm"])
     inner_lip_t = float(lip["inner_lip_thickness_mm"])
 
-    staging_dir = Path(tempfile.mkdtemp(prefix=".mecheda_stage_", dir=str(out_dir)))
+    # Stage in system temp (ASCII-safe for OpenCASCADE StlAPI_Writer on non-ASCII Windows paths)
+    staging_dir = Path(tempfile.mkdtemp(prefix="mecheda_stage_"))
     try:
         # 1. Lower shell body
         lower_h = parting_z - outer_z_min
@@ -357,11 +358,13 @@ def build_enclosure_cad(
                 export_stl(shape, str(sp), tolerance=lin_defl, angular_tolerance=ang_defl)
                 staged_files.append((name, sp, vol, 1))
 
-        # Commit staged files atomically into out_dir
+        # Commit staged files atomically into out_dir (cross-drive safe via local .tmp + replace)
         artifacts: dict[str, dict[str, Any]] = {}
         for name, sp, vol, scnt in staged_files:
             final_path = out_dir / name
-            sp.replace(final_path)
+            tmp_final = out_dir / (name + ".tmp")
+            shutil.copy2(sp, tmp_final)
+            tmp_final.replace(final_path)
             entry: dict[str, Any] = {
                 "path": str(final_path),
                 "sha256": sha256_file(final_path),
@@ -401,7 +404,7 @@ def build_enclosure_cad(
             "artifacts": artifacts,
         }
 
-        tmp_manifest = staging_dir / "run_manifest.json"
+        tmp_manifest = out_dir / "run_manifest.json.tmp"
         tmp_manifest.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
         tmp_manifest.replace(out_dir / "run_manifest.json")
         return manifest

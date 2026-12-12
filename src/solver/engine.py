@@ -463,6 +463,14 @@ def solve_enclosure(
             "hole_diameter_mm": 3.4,
         }
 
+    outer_fillet = OUTER_FILLET_BY_PROCESS[process]
+    if process == "cnc_alu":
+        # Rule A18: ensure internal pocket fillet r_inner >= 1.0 mm and depth / (2 * r_inner) <= 4.0
+        max_pocket_depth = max(inner_z_max - parting_z, parting_z - inner_z_min, 0.0)
+        req_r_inner = max(1.0, max_pocket_depth / 8.0)
+        req_r_outer = math.ceil((t_wall + req_r_inner) * 2.0) / 2.0
+        outer_fillet = max(outer_fillet, req_r_outer)
+
     spec: dict[str, Any] = {
         "schema_version": "1.0.0",
         "units": {
@@ -499,7 +507,7 @@ def solve_enclosure(
             "wall_thickness_mm": round(t_wall, 4),
             "top_wall_thickness_mm": round(t_wall, 4),
             "bottom_wall_thickness_mm": round(t_wall, 4),
-            "outer_fillet_radius_mm": OUTER_FILLET_BY_PROCESS[process],
+            "outer_fillet_radius_mm": outer_fillet,
             "inner_width_mm": round(inner_w, 4),
             "inner_length_mm": round(inner_l, 4),
             "outer_width_mm": round(outer_w, 4),

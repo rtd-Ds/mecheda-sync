@@ -1,0 +1,12 @@
+{"type":"DOCHEAD","id":"PCB1","ticket":1}||{"docType":"PCB","uuid":"case2_pcb_uuid"}|
+{"type":"D3_ATTRIBUTE","id":"d3_1","ticket":2}||{"substrateHeight":1.6}|
+{"type":"POLY","id":"outline_1","ticket":3}||{"layerId":11,"width":10,"path":[0,0,"L",3543.31,0,3543.31,2559.06,0,2559.06,0,0]}|
+{"type":"PAD","id":"mh1","ticket":11}||{"centerX":196.85,"centerY":196.85,"hole":{"holeType":"ROUND","width":125.98,"height":125.98},"plated":false}|
+{"type":"PAD","id":"mh2","ticket":12}||{"centerX":3346.46,"centerY":196.85,"hole":{"holeType":"ROUND","width":125.98,"height":125.98},"plated":false}|
+{"type":"PAD","id":"mh3","ticket":13}||{"centerX":3346.46,"centerY":2362.20,"hole":{"holeType":"ROUND","width":125.98,"height":125.98},"plated":false}|
+{"type":"PAD","id":"mh4","ticket":14}||{"centerX":196.85,"centerY":2362.20,"hole":{"holeType":"ROUND","width":125.98,"height":125.98},"plated":false}|
+{"type":"COMPONENT","id":"c_u1","ticket":21}||{"layerId":1,"x":1377.95,"y":1279.53,"angle":0,"attrs":{"Designator":"U1","Name":"L7805CD2T-TR","FootprintName":"TO-263-2_D2PAK","Height":"4.5mm"}}|
+{"type":"COMPONENT","id":"c_q1","ticket":22}||{"layerId":1,"x":2165.35,"y":1279.53,"angle":0,"attrs":{"Designator":"Q1","Name":"IRLR7843TRPBF","FootprintName":"TO-252-2_DPAK","Height":"2.3mm"}}|
+{"type":"COMPONENT","id":"c_j1","ticket":23}||{"layerId":1,"x":78.74,"y":1279.53,"angle":0,"attrs":{"Designator":"J1","Name":"XT30PW-M","FootprintName":"CONN_XT30PW-M","Height":"5.5mm"}}|
+{"type":"COMPONENT","id":"c_j2","ticket":24}||{"layerId":1,"x":3464.57,"y":1279.53,"angle":0,"attrs":{"Designator":"J2","Name":"KF128-5.08-3P","FootprintName":"HDR-TH_3P-P5.08","Height":"8.5mm"}}|
+{"type":"LINE","id":"tr_1","ticket":31}||{"layerId":1,"startX":1377.95,"startY":1279.53,"endX":2165.35,"endY":1279.53}|

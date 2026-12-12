@@ -1,0 +1,8 @@
+{
+  "format": "folder",
+  "profile": {
+    "pcbs": {
+      "case3_pcb_uuid": "PCB1"
+    }
+  }
+}

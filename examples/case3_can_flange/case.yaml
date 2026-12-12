@@ -1,0 +1,18 @@
+case_id: case3_can_flange
+title: "案例 3：车载 CAN 节点法兰安装与接口重排（Level 2 回写）"
+description: "面向车载 CAN 控制节点（75×50 mm，搭载 NXP TJA1050T/CM + ST L7805CD2T-TR），采用 SLS 尼龙 PA12-HP（HDT 175°C）生成带外延安装法兰（flange_mount）的抗振壳体，并在已布线板上经授权（--allow-ripup）执行 Level 2 接口重排（将南侧诊断口 J2 沿 X 轴平移 +3.0 mm 并安全拆除局部扇出线），全链路验证零干涉与备份可追溯。"
+project: "project/can_flange.eprj3"
+process: "3d_print_nylon"
+goal: "flange_mount"
+compare_baseline_goal: "standard"
+override: "case_override.yaml"
+envelope_box: false
+writeback:
+  enabled: true
+  level: 2
+  allow_ripup: true
+  moves:
+    - designator: "J2"
+      dx_mm: 3.0
+      dy_mm: 0.0
+  copy_project_before_writeback: true

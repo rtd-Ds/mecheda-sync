@@ -1,0 +1,13 @@
+{"type":"DOCHEAD","id":"PCB1","ticket":1}||{"docType":"PCB","uuid":"case1_pcb_uuid"}|
+{"type":"D3_ATTRIBUTE","id":"d3_1","ticket":2}||{"substrateHeight":1.6}|
+{"type":"POLY","id":"outline_1","ticket":3}||{"layerId":11,"width":10,"path":[0,0,"L",2047.24,0,2047.24,1417.32,0,1417.32,0,0]}|
+{"type":"PAD","id":"mh1","ticket":11}||{"centerX":157.48,"centerY":157.48,"hole":{"holeType":"ROUND","width":106.30,"height":106.30},"plated":false}|
+{"type":"PAD","id":"mh2","ticket":12}||{"centerX":1889.76,"centerY":157.48,"hole":{"holeType":"ROUND","width":106.30,"height":106.30},"plated":false}|
+{"type":"PAD","id":"mh3","ticket":13}||{"centerX":1889.76,"centerY":1259.84,"hole":{"holeType":"ROUND","width":106.30,"height":106.30},"plated":false}|
+{"type":"PAD","id":"mh4","ticket":14}||{"centerX":157.48,"centerY":1259.84,"hole":{"holeType":"ROUND","width":106.30,"height":106.30},"plated":false}|
+{"type":"COMPONENT","id":"c_u1","ticket":21}||{"layerId":1,"x":1023.62,"y":708.66,"angle":0,"attrs":{"Designator":"U1","Name":"STM32G070CBT6","FootprintName":"LQFP-48_L7.0-W7.0-P0.50","Height":"1.6mm"}}|
+{"type":"COMPONENT","id":"c_u2","ticket":22}||{"layerId":1,"x":551.18,"y":944.88,"angle":0,"attrs":{"Designator":"U2","Name":"AMS1117-3.3","FootprintName":"SOT-223-3","Height":"1.8mm"}}|
+{"type":"COMPONENT","id":"c_j1","ticket":23}||{"layerId":1,"x":59.06,"y":708.66,"angle":0,"attrs":{"Designator":"J1","Name":"TYPE-C-16P","FootprintName":"USB-C-SMD_TYPE-C-16P","Height":"3.2mm"}}|
+{"type":"COMPONENT","id":"c_led1","ticket":24}||{"layerId":1,"x":1496.06,"y":708.66,"angle":0,"attrs":{"Designator":"LED1","Name":"LED_GREEN_0603","FootprintName":"LED0603","Height":"0.8mm"}}|
+{"type":"COMPONENT","id":"c_c1","ticket":25}||{"layerId":1,"x":787.40,"y":708.66,"angle":0,"attrs":{"Designator":"C1","Name":"10uF_0805","FootprintName":"C0805","Height":"1.25mm"}}|
+{"type":"LINE","id":"tr_1","ticket":31}||{"layerId":1,"startX":551.18,"startY":944.88,"endX":1023.62,"endY":708.66}|

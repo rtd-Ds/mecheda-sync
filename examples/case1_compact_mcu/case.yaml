@@ -1,0 +1,13 @@
+case_id: case1_compact_mcu
+title: "案例 1：最小系统极限缩体（-20% 空间压缩）"
+description: "基于 STM32G070 + USB-C 最小系统板（52×36 mm），采用 SLA 光敏树脂（9000R）工艺执行 compact 极限缩体，在严守 A02 最小壁厚与 C01 公差安全余量的前提下实现外包络体积缩减 >= 20%，并完成 Level 1 限高区安全回写。"
+project: "project/compact_mcu.eprj3"
+process: "3d_print_resin"
+goal: "compact"
+compare_baseline_goal: "standard"
+envelope_box: false
+writeback:
+  enabled: true
+  level: 1
+  allow_ripup: false
+  copy_project_before_writeback: true

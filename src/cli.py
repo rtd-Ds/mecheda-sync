@@ -14,6 +14,7 @@ from mecheda import __version__
 from mecheda.cad import build_enclosure_cad, verify_build_artifacts
 from mecheda.eda import check_lceda_doctor, extract_board_features, writeback_project
 from mecheda.errors import ErrorCode, MechEDAError
+from mecheda.runner import run_engineering_case
 from mecheda.solver import load_case_override, solve_enclosure
 from mecheda.solver.rules import load_json_strict, sha256_file
 
@@ -96,6 +97,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_wb.add_argument("--moves", type=str, default=None, help="JSON list of Level 2 component moves: [{\"designator\":\"J1\",\"dx_mm\":2,\"dy_mm\":0}].")
     p_wb.add_argument("--skip-cli-verify", action="store_true", help="Offline disk mode (skips live lceda-pro DRC; marks status committed_unverified).")
     p_wb.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    p_rc = subparsers.add_parser("run-case", help="Run a full reproducible engineering case from case.yaml.")
+    p_rc.add_argument("case_yaml", type=Path, help="Path to examples/<case>/case.yaml.")
+    p_rc.add_argument("--out-dir", type=Path, required=True, help="Output directory for artifacts and report.md.")
+    p_rc.add_argument("--evidence-dir", type=Path, default=None, help="Optional directory to mirror report.md and case_summary.json.")
+    p_rc.add_argument("--skip-cli-verify", action="store_true", help="Skip live lceda-pro CLI verification during writeback.")
+    p_rc.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
     return parser
 
@@ -261,6 +269,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"(backups: {', '.join(res['backup_files'])}).",
             )
             return 0
+
+        if args.command == "run-case":
+            summary = run_engineering_case(
+                args.case_yaml,
+                args.out_dir,
+                skip_cli_verify=args.skip_cli_verify,
+                evidence_dir=args.evidence_dir,
+            )
+            payload = {"command": "run-case", **summary}
+            _emit(
+                payload,
+                as_json,
+                f"Case {summary['case_id']} -> {summary['overall_status']} | "
+                f"C03={summary['interference_volume_mm3']:.6f} mm3 | "
+                f"E09={summary['e09_max_diff_mm']:.4f} mm | report={args.out_dir / 'report.md'}",
+            )
+            return 0 if summary["overall_status"] != "failed" else 1
 
         return 0
     except MechEDAError as exc:
