@@ -682,7 +682,19 @@ def verify_build_artifacts(
                         recess = t_wall + float(shell_spec["clearances_mm"]["pcb_xy_mm"]) - float(bc.get("protrusion_past_board_edge_mm", 0.0))
                         ov_rec = c.get("overmold_recess_mm")
                         if isinstance(ov_rec, dict) and ov_rec.get("enabled"):
-                            recess = max(0.0, recess - float(ov_rec.get("depth_mm", 0.0)))
+                            cu, cz = float(c["center_on_face_cad_mm"][0]), float(c["center_on_face_cad_mm"][1])
+                            cw, ch = float(c["cutout_width_mm"]), float(c["cutout_height_mm"])
+                            rc = ov_rec.get("center_on_face_cad_mm", [cu, cz])
+                            ru, rz = float(rc[0]), float(rc[1])
+                            rw, rh = float(ov_rec["width_mm"]), float(ov_rec["height_mm"])
+                            envelops = (
+                                ru - rw / 2.0 <= cu - cw / 2.0 + 1e-6
+                                and ru + rw / 2.0 >= cu + cw / 2.0 - 1e-6
+                                and rz - rh / 2.0 <= cz - ch / 2.0 + 1e-6
+                                and rz + rh / 2.0 >= cz + ch / 2.0 - 1e-6
+                            )
+                            if envelops:
+                                recess = max(0.0, recess - float(ov_rec.get("depth_mm", 0.0)))
                         overmold = bc.get("plug_overmold_clearance_mm")
                         if isinstance(overmold, dict) and overmold.get("reach_depth_mm") is not None:
                             if recess > float(overmold["reach_depth_mm"]) + 1e-9:

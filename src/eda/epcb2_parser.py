@@ -890,9 +890,9 @@ def extract_board_features(
             ctx = rec.get("ruleContext") or {}
             if isinstance(ctx, dict) and ctx.get("maxHeight") is not None:
                 raw_h = float(ctx["maxHeight"])
-                # .epcb2 RULE internal unit can be 10-mil or mm; if unit=='mm' and <= 50 keep mm, else 10-mil
+                # .epcb2 RULE (HEIGHT) stores maxHeight internally in mil (1 mil = 0.0254 mm)
                 if raw_h > 0:
-                    height_rules_mm[rid] = raw_h * 0.254 if raw_h > 100 else raw_h
+                    height_rules_mm[rid] = round(raw_h * MIL_TO_MM, 4)
 
     region_max_h: dict[str, float] = {}
     for (rtype, _), rec in pcb.items():
@@ -900,8 +900,11 @@ def extract_board_features(
             sel = rec.get("ruleSelect")
             if isinstance(sel, list) and len(sel) >= 2 and sel[0] == "REGION":
                 reg_id = str(sel[1])
-                for h_val in height_rules_mm.values():
-                    region_max_h[reg_id] = h_val
+                bound_rule_id = rec.get("ruleId")
+                if bound_rule_id is not None and str(bound_rule_id) in height_rules_mm:
+                    region_max_h[reg_id] = height_rules_mm[str(bound_rule_id)]
+                elif height_rules_mm:
+                    region_max_h[reg_id] = next(iter(height_rules_mm.values()))
 
     rule_type_map: dict[Any, str] = {
         2: "NO_COMPONENTS",

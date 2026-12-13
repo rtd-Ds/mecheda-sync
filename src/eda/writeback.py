@@ -138,7 +138,9 @@ def writeback_project(
                 f"{json.dumps(outer, separators=(',', ':'))}||{json.dumps(inner, separators=(',', ':'))}"
             )
 
-    # 1. Level 1 REGION + numeric HEIGHT RULE + RULE_SELECTOR binding
+    # 1a. Level 1 Global Envelope REGION + numeric HEIGHT RULE + RULE_SELECTOR binding
+    # Written BEFORE local pedestal rules so EasyEDA Pro's primary HEIGHT rule stays at global max_comp_height_mm
+    # (never falsely tightening board-wide height to a lower pedestal height).
     region_id = "MECHEDA_L1_ENVELOPE"
     rule_id = '["RULE","HEIGHT","MECHEDA_L1_HEIGHT"]'
     selector_id = "MECHEDA_L1_HEIGHT_SEL"
@@ -146,14 +148,16 @@ def writeback_project(
     _add_record(
         {"type": "REGION", "id": region_id, "ticket": next_ticket},
         {
+            "partitionId": "",
             "layerId": 1,
             "groupId": 0,
             "locked": False,
+            "zIndex": -1,
             "width": 10,
             "regionType": "CONSTRAINT",
             "name": f"MechEDA_MaxH_{max_comp_height_mm:.2f}mm",
             "prohibitType": [],
-            "path": [x0_mil, y0_mil, "L", x1_mil, y0_mil, x1_mil, y1_mil, x0_mil, y1_mil, x0_mil, y0_mil],
+            "path": [[x0_mil, y0_mil, "L", x1_mil, y0_mil, x1_mil, y1_mil, x0_mil, y1_mil, x0_mil, y0_mil]],
         },
     )
     changed_objects.append(
@@ -231,26 +235,28 @@ def writeback_project(
         reg_name = f"MechEDA_BossHint_{hole_id}" if has_overlap else f"MechEDA_BossKO_{hole_id}"
         boss_reg_id = f"MECHEDA_BOSS_KO_{hole_id}"
 
-        path_mil: list[Any] = [
+        ring_mil: list[Any] = [
             round((coords_mm[0][0] - ox) * MM_TO_MIL, 2),
             round((coords_mm[0][1] - oy) * MM_TO_MIL, 2),
             "L",
         ]
         for px_m, py_m in coords_mm[1:]:
-            path_mil.append(round((px_m - ox) * MM_TO_MIL, 2))
-            path_mil.append(round((py_m - oy) * MM_TO_MIL, 2))
+            ring_mil.append(round((px_m - ox) * MM_TO_MIL, 2))
+            ring_mil.append(round((py_m - oy) * MM_TO_MIL, 2))
 
         _add_record(
             {"type": "REGION", "id": boss_reg_id, "ticket": next_ticket},
             {
+                "partitionId": "",
                 "layerId": 1,
                 "groupId": 0,
                 "locked": False,
+                "zIndex": -1,
                 "width": 10,
                 "regionType": reg_type,
                 "name": reg_name,
                 "prohibitType": prohibit,
-                "path": path_mil,
+                "path": [ring_mil],
             },
         )
         changed_objects.append(
@@ -267,8 +273,9 @@ def writeback_project(
         )
         next_ticket += 1
 
-    # 1c. Level 1 Thermal pedestal pad zone markers (MECHEDA_PED_<designator>)
+    # 1c. Level 1 Thermal pedestal local height-constrained regions (MECHEDA_PED_<designator> + RULE + RULE_SELECTOR)
     th_sol = shell_spec.get("thermal_solution") or {}
+    board_t_mm = float(shell_spec["enclosure"]["board_thickness_mm"])
     for ped in th_sol.get("pedestals") or []:
         des = str(ped["designator"])
         px_mm = float(ped["center_cad_mm"][0]) - float(shift_x)
@@ -281,27 +288,35 @@ def writeback_project(
         pcoords = list(ped_poly.exterior.coords)
         if len(pcoords) < 4:
             continue
-        ped_path: list[Any] = [
+        ped_ring: list[Any] = [
             round((pcoords[0][0] - ox) * MM_TO_MIL, 2),
             round((pcoords[0][1] - oy) * MM_TO_MIL, 2),
             "L",
         ]
         for px_m, py_m in pcoords[1:]:
-            ped_path.append(round((px_m - ox) * MM_TO_MIL, 2))
-            ped_path.append(round((py_m - oy) * MM_TO_MIL, 2))
+            ped_ring.append(round((px_m - ox) * MM_TO_MIL, 2))
+            ped_ring.append(round((py_m - oy) * MM_TO_MIL, 2))
+
+        ped_max_h_mm = round(max(0.1, float(ped["bottom_z_mm"]) - board_t_mm), 3)
+        ped_max_h_mil = round(ped_max_h_mm * MM_TO_MIL, 4)
 
         ped_reg_id = f"MECHEDA_PED_{des}"
+        ped_rule_id = f'["RULE","HEIGHT","MECHEDA_PED_H_{des}"]'
+        ped_sel_id = f"MECHEDA_PED_SEL_{des}"
+
         _add_record(
             {"type": "REGION", "id": ped_reg_id, "ticket": next_ticket},
             {
+                "partitionId": "",
                 "layerId": 1,
                 "groupId": 0,
                 "locked": False,
+                "zIndex": -1,
                 "width": 10,
                 "regionType": "CONSTRAINT",
-                "name": f"MechEDA_ThermalPad_{des}",
+                "name": f"MechEDA_ThermalPad_{des}_MaxH_{ped_max_h_mm:.2f}mm",
                 "prohibitType": [],
-                "path": ped_path,
+                "path": [ped_ring],
             },
         )
         changed_objects.append(
@@ -309,6 +324,41 @@ def writeback_project(
                 "action": "upsert_thermal_pedestal_region",
                 "type": "REGION",
                 "id": ped_reg_id,
+                "designator": des,
+                "max_height_mm": ped_max_h_mm,
+                "ticket": next_ticket,
+            }
+        )
+        next_ticket += 1
+
+        _add_record(
+            {"type": "RULE", "id": ped_rule_id, "ticket": next_ticket},
+            {
+                "ruleState": "CUSTOM",
+                "ruleContext": {"unit": "mm", "maxHeight": ped_max_h_mil},
+            },
+        )
+        changed_objects.append(
+            {
+                "action": "upsert_pedestal_height_rule",
+                "type": "RULE",
+                "id": ped_rule_id,
+                "designator": des,
+                "max_height_mm": ped_max_h_mm,
+                "ticket": next_ticket,
+            }
+        )
+        next_ticket += 1
+
+        _add_record(
+            {"type": "RULE_SELECTOR", "id": ped_sel_id, "ticket": next_ticket},
+            {"ruleSelect": ["REGION", ped_reg_id], "ruleId": ped_rule_id},
+        )
+        changed_objects.append(
+            {
+                "action": "bind_pedestal_height_rule_selector",
+                "type": "RULE_SELECTOR",
+                "id": ped_sel_id,
                 "designator": des,
                 "ticket": next_ticket,
             }

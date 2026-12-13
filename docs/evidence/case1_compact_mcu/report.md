@@ -3,7 +3,7 @@
 > **案例编号**：`case1_compact_mcu`  
 > **总验收结论**：通过 (`passed`)  
 > **工艺 / 目标**：`3d_print_resin` / `compact`（基准模式：`screw_clearance_hole`）  
-> **工具版本**：`mecheda-sync 0.1.0` | 生成时间：`2026-12-12T14:14:57.882250+00:00`
+> **工具版本**：`mecheda-sync 0.1.0` | 生成时间：`2026-12-13T05:17:50.369737+00:00`
 
 基于 STM32G070 + USB-C 最小系统板（52×36 mm），采用 SLA 光敏树脂（9000R）工艺执行 compact 极限缩体，在严守 A02 最小壁厚与 C01 公差安全余量的前提下实现外包络体积缩减 >= 20%，并完成 Level 1 限高区安全回写。
 
@@ -11,12 +11,12 @@
 
 | # | 步骤 | 结果 | 耗时 (s) | 关键输出说明 |
 | :--- | :--- | :---: | :---: | :--- |
-| 1 | `extract` | PASS | 0.01 | 板框 52.00×36.00 mm，5 器件，4 安装孔，1 连接器 |
-| 2 | `solve_baseline(standard)` | PASS | 0.01 | 基线外廓 56.90×40.90×11.20 mm (体积 26064.6 mm³) |
-| 3 | `solve(3d_print_resin/compact)` | PASS | 0.00 | 外廓 55.60×39.60×8.80 mm，C01 WC=0.700 / RSS=0.545 mm |
-| 4 | `build-cad` | PASS | 0.65 | 生成 6 个独立 CAD 工件（单件 STL + 装配 STEP） |
-| 5 | `verify` | PASS | 0.43 | status=passed，C03=0.000000 mm³，E09 max_diff=0.0001 mm，fail=0 |
-| 6 | `writeback(L1)` | PASS | 0.01 | status=committed_unverified，已生成 .bak 备份 |
+| 1 | `extract` | PASS | 0.02 | 板框 52.00×36.00 mm，5 器件，4 安装孔，1 连接器 |
+| 2 | `solve_baseline(3d_print_resin/standard)` | PASS | 0.02 | 基线外廓 56.90×40.90×11.20 mm (体积 26064.6 mm³) |
+| 3 | `solve(3d_print_resin/compact)` | PASS | 0.01 | 外廓 55.60×39.60×8.80 mm，C01 WC=0.700 / RSS=0.545 mm |
+| 4 | `build-cad` | PASS | 3.38 | 生成 6 个独立 CAD 工件（单件 STL + 装配 STEP） |
+| 5 | `verify` | PASS | 2.35 | status=passed，C03=0.000000 mm³，E09 max_diff=0.0001 mm，fail=0 |
+| 6 | `writeback(L1)` | PASS | 0.07 | status=committed_unverified，已生成 .bak 备份 |
 
 ## 二、 核心硬性验收指标
 
@@ -31,25 +31,49 @@
 
 ## 三、 方案对比（基线 vs 目标优化）
 
-| 指标 | 基线方案 (`standard`) | 目标方案 (`compact`) | 变化量 |
+| 指标 | 基线方案 (`3d_print_resin/standard`) | 目标方案 (`3d_print_resin/compact`) | 变化量 |
 | :--- | :---: | :---: | :---: |
 | 外廓尺寸 (mm) | `56.90 × 40.90 × 11.20` | `55.60 × 39.60 × 8.80` | — |
 | 外壳外包络体积 (mm³) | `26064.6` | `19375.4` | `-25.66%` |
 | 主壁厚 (mm) | `2.00` | `1.50` | `-0.50 mm` |
 | 顶部 Z 净距 (mm) | `0.90` | `0.50` | `-0.40 mm` |
 
-## 五、 交付文件与 SHA-256 血缘追踪
+## 五、 多工艺候选横评与 AI 否决修正台账
+
+
+- 评估深度：`analytical_solver_screening` | 候选总数：`8` | 可行解：`6` | 确定性否决：`2` | 4 维 Pareto 前沿：`3`
+- 推荐均衡前沿解（4 维等权 Min-Max 归一化）：`cnc_alu__compact`
+
+| 候选方案 | 工艺 | 目标 | 体积 (mm³) | 壳温 / 最高结温 (°C) | 公差 G0 (mm) | 成本指数 | 状态 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `3d_print_resin__standard` | `3d_print_resin` | `standard` | `26064.6` | `25.0 / 25.0` | `0.700` | `1.0` | FEASIBLE |
+| `3d_print_resin__compact` | `3d_print_resin` | `compact` | `19375.4` | `25.0 / 25.0` | `0.545` | `1.0` | **PARETO** |
+| `3d_print_nylon__standard` | `3d_print_nylon` | `standard` | `24713.0` | `25.0 / 25.0` | `0.800` | `1.8` | FEASIBLE |
+| `3d_print_nylon__compact` | `3d_print_nylon` | `compact` | `17588.9` | `25.0 / 25.0` | `0.632` | `1.8` | **PARETO** |
+| `cnc_alu__standard` | `cnc_alu` | `standard` | `22750.1` | `25.0 / 25.0` | `0.550` | `4.2` | FEASIBLE |
+| `cnc_alu__compact` | `cnc_alu` | `compact` | `16438.9` | `25.0 / 25.0` | `0.450` | `4.2` | **PARETO** |
+| `injection_mold__standard` | `injection_mold` | `standard` | `26064.6` | `25.0 / 25.0` | `0.600` | `1.5` | VETO (`A04,A05`) |
+| `injection_mold__compact` | `injection_mold` | `compact` | `20476.3` | `25.0 / 25.0` | `0.473` | `1.5` | VETO (`A04,A05`) |
+
+#### 确定性否决修正台账（Veto Log）
+
+| 被否决方案 | 触发规则 | 否决原因 | 推荐修正路径 |
+| :--- | :---: | :--- | :--- |
+| `injection_mold__standard` | `A04, A05` | Analytical pre-check: parametric generator builds 0.0 deg vertical sidewalls (injection_mold requires >= 1.0 deg outer / >= 0.5 deg inner draft). | Prismatic CAD walls have 0 deg draft; either switch to 3D printing / CNC for prototype/low-volume or add >= 1.0 deg outer / >= 0.5 deg inner draft before injection-mold tooling. |
+| `injection_mold__compact` | `A04, A05` | Analytical pre-check: parametric generator builds 0.0 deg vertical sidewalls (injection_mold requires >= 1.0 deg outer / >= 0.5 deg inner draft). | Prismatic CAD walls have 0 deg draft; either switch to 3D printing / CNC for prototype/low-volume or add >= 1.0 deg outer / >= 0.5 deg inner draft before injection-mold tooling. |
+
+## 六、 交付文件与 SHA-256 血缘追踪
 
 | 产出文件 | SHA-256（前 16 位） | 说明 |
 | :--- | :---: | :--- |
-| `assembly_check.step` | `dc16dc13606f3ec8...` | B-rep 体积 `11328.34 mm³` |
-| `lower_shell.step` | `89687820d6807182...` | B-rep 体积 `4002.60 mm³` |
-| `lower_shell.stl` | `bed516cbbb551096...` | B-rep 体积 `4002.60 mm³`（单实体 `1`） |
-| `pcb_assembly.step` | `e9c7cdb5d311114e...` | B-rep 体积 `2993.14 mm³` |
-| `upper_shell.step` | `cd8ef8f996fd18fa...` | B-rep 体积 `4332.59 mm³` |
-| `upper_shell.stl` | `f4242d53828be171...` | B-rep 体积 `4332.59 mm³`（单实体 `1`） |
+| `assembly_check.step` | `170cf65be5617806...` | B-rep 体积 `11595.11 mm³` |
+| `lower_shell.step` | `250e6e8e9d2f1cd6...` | B-rep 体积 `4123.87 mm³` |
+| `lower_shell.stl` | `9060e4c395b05bbb...` | B-rep 体积 `4123.87 mm³`（单实体 `1`） |
+| `pcb_assembly.step` | `1726643a6d9fa800...` | B-rep 体积 `2993.14 mm³` |
+| `upper_shell.step` | `8aa8c14a6002bd8e...` | B-rep 体积 `4478.09 mm³` |
+| `upper_shell.stl` | `8742ead07edd380c...` | B-rep 体积 `4478.09 mm³`（单实体 `1`） |
 
-## 六、 一键复现命令
+## 七、 一键复现命令
 
 ```bash
 mecheda run-case examples/case1_compact_mcu/case.yaml --out-dir out/case1_compact_mcu

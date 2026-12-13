@@ -342,75 +342,6 @@ def solve_enclosure(
         compact_mode=compact_mode,
     )
 
-    cutouts: list[dict[str, Any]] = []
-    for conn in board_features.get("connectors", []):
-        des = conn["designator"]
-        ov = conn_overrides.get(des)
-        if ov and ov.get("action") == "ignore":
-            continue
-        face = ov["access_face"] if (ov and ov.get("action") == "cutout") else conn["access_face"]
-        prof = conn["cutout_profile_mm"]
-        nom_w = float(prof["width_mm"])
-        nom_h = float(prof["height_mm"])
-        conn_tol = float(conn.get("conn_half_width_tol_mm", 0.10))
-        c_stack = compute_cutout_tolerance_stackup(
-            process=process,
-            datum_mode=datum_mode,
-            delta_float_mm=max_delta_float if datum_mode == "screw_clearance_hole" else None,
-            delta_conn_mm=conn_tol,
-            compact_mode=compact_mode,
-        )
-        half_clr = c_stack["selected_half_clearance_mm"]
-
-        u_raw, z_raw = float(prof["center_on_face_mm"][0]), float(prof["center_on_face_mm"][1])
-        u_cad = (u_raw - cy) if face in {"east", "west"} else (u_raw - cx)
-        cutout_w = round(nom_w + 2.0 * half_clr, 4)
-        cutout_h = round(nom_h + 2.0 * half_clr, 4)
-
-        protrusion = float(conn.get("protrusion_past_board_edge_mm", 0.0))
-        recess = t_wall + pcb_xy - protrusion
-        overmold_cfg = conn.get("plug_overmold_clearance_mm")
-        reach_depth = (
-            float(overmold_cfg["reach_depth_mm"])
-            if isinstance(overmold_cfg, dict) and overmold_cfg.get("reach_depth_mm") is not None
-            else None
-        )
-        overmold_recess_mm = None
-        if face in {"north", "south", "east", "west"} and (
-            (protrusion <= 0.0 and t_wall >= 1.6 - 1e-9)
-            or (reach_depth is not None and recess > reach_depth + 1e-9)
-        ):
-            rem_wall = max(1.0, min_feature)
-            pocket_depth = round(max(0.0, t_wall - rem_wall), 4)
-            if pocket_depth >= 0.30:
-                overmold_recess_mm = {
-                    "enabled": True,
-                    "width_mm": round(cutout_w + 4.0, 4),
-                    "height_mm": round(cutout_h + 4.0, 4),
-                    "depth_mm": pocket_depth,
-                    "corner_radius_mm": 1.0,
-                }
-
-        cutouts.append(
-            {
-                "designator": des,
-                "connector_type": conn["connector_type"],
-                "access_face": face,
-                "shape": prof["shape"],
-                "nominal_width_mm": round(nom_w, 4),
-                "nominal_height_mm": round(nom_h, 4),
-                "cutout_width_mm": cutout_w,
-                "cutout_height_mm": cutout_h,
-                "corner_radius_mm": round(float(prof.get("corner_radius_mm", 0.5)), 4),
-                "center_on_face_cad_mm": [round(u_cad, 4), round(z_raw, 4)],
-                "entry_chamfer_mm": 0.40,
-                "half_clearance_wc_mm": c_stack["G0_wc_mm"],
-                "half_clearance_rss_mm": c_stack["G0_rss_mm"],
-                "applied_half_clearance_mm": half_clr,
-                "overmold_recess_mm": overmold_recess_mm,
-            }
-        )
-
     th_override = applied_overrides.get("thermal", {})
     heat_sources: list[dict[str, Any]] = []
     if th_override.get("power_sources"):
@@ -448,18 +379,25 @@ def solve_enclosure(
             for hs in heat_sources:
                 des = str(hs["designator"])
                 comp = comp_by_des.get(des)
-                if comp and comp.get("side", "top") == "top":
-                    b2 = comp["bbox_2d_mm"]
-                    px = (float(b2["xmin"]) + float(b2["xmax"])) / 2.0 - cx
-                    py = (float(b2["ymin"]) + float(b2["ymax"])) / 2.0 - cy
-                    pw = max(3.0, float(b2["xmax"]) - float(b2["xmin"]))
-                    pl = max(3.0, float(b2["ymax"]) - float(b2["ymin"]))
-                    comp_top_z = board_t + float(comp.get("height_mm", 0.0))
-                else:
-                    area = float(hs.get("package_top_area_mm2", 64.0))
-                    side = max(4.0, math.sqrt(area))
-                    px, py, pw, pl = 0.0, 0.0, side, side
-                    comp_top_z = board_t + max_top_z * 0.5
+                if not comp or comp.get("side", "top") != "top":
+                    warnings.append(
+                        {
+                            "code": "WARN_PEDESTAL_TARGET_NOT_ON_TOP",
+                            "severity": "warning",
+                            "message": (
+                                f"Heat source '{des}' not found among top-side PCB components; "
+                                "skipped upper-shell thermal pedestal instead of fabricating coordinates."
+                            ),
+                            "details": {"designator": des},
+                        }
+                    )
+                    continue
+                b2 = comp["bbox_2d_mm"]
+                px = (float(b2["xmin"]) + float(b2["xmax"])) / 2.0 - cx
+                py = (float(b2["ymin"]) + float(b2["ymax"])) / 2.0 - cy
+                pw = max(3.0, float(b2["xmax"]) - float(b2["xmin"]))
+                pl = max(3.0, float(b2["ymax"]) - float(b2["ymin"]))
+                comp_top_z = board_t + float(comp.get("height_mm", 0.0))
                 bot_z_ped = comp_top_z + tim_compressed
                 max_ped_bot_z = max(max_ped_bot_z, bot_z_ped)
                 raw_peds.append(
@@ -557,6 +495,115 @@ def solve_enclosure(
                 }
             )
 
+    top_bottom_edge_finish = (
+        {"style": "chamfer", "size_mm": 0.5}
+        if process == "cnc_alu"
+        else {"style": "fillet", "size_mm": 0.8}
+    )
+
+    outer_fillet = OUTER_FILLET_BY_PROCESS[process]
+    if process == "cnc_alu":
+        # Rule A18: ensure internal pocket fillet r_inner >= 1.0 mm and depth / (2 * r_inner) <= 4.0
+        max_pocket_depth = max(inner_z_max - parting_z, parting_z - inner_z_min, 0.0)
+        req_r_inner = max(1.0, max_pocket_depth / 8.0)
+        req_r_outer = math.ceil((t_wall + req_r_inner) * 2.0) / 2.0
+        outer_fillet = max(outer_fillet, req_r_outer)
+
+    end_fin_sz = float(top_bottom_edge_finish["size_mm"]) if top_bottom_edge_finish["style"] != "none" else 0.0
+    z_recess_margin = max(1.0, end_fin_sz + 0.35)
+    u_recess_margin = max(1.2, outer_fillet * 0.85)
+
+    cutouts: list[dict[str, Any]] = []
+    for conn in board_features.get("connectors", []):
+        des = conn["designator"]
+        ov = conn_overrides.get(des)
+        if ov and ov.get("action") == "ignore":
+            continue
+        face = ov["access_face"] if (ov and ov.get("action") == "cutout") else conn["access_face"]
+        prof = conn["cutout_profile_mm"]
+        nom_w = float(prof["width_mm"])
+        nom_h = float(prof["height_mm"])
+        conn_tol = float(conn.get("conn_half_width_tol_mm", 0.10))
+        c_stack = compute_cutout_tolerance_stackup(
+            process=process,
+            datum_mode=datum_mode,
+            delta_float_mm=max_delta_float if datum_mode == "screw_clearance_hole" else None,
+            delta_conn_mm=conn_tol,
+            compact_mode=compact_mode,
+        )
+        half_clr = c_stack["selected_half_clearance_mm"]
+
+        u_raw, z_raw = float(prof["center_on_face_mm"][0]), float(prof["center_on_face_mm"][1])
+        u_cad = (u_raw - cy) if face in {"east", "west"} else (u_raw - cx)
+        cutout_w = round(nom_w + 2.0 * half_clr, 4)
+        cutout_h = round(nom_h + 2.0 * half_clr, 4)
+
+        protrusion = float(conn.get("protrusion_past_board_edge_mm", 0.0))
+        recess = t_wall + pcb_xy - protrusion
+        overmold_cfg = conn.get("plug_overmold_clearance_mm")
+        reach_depth = (
+            float(overmold_cfg["reach_depth_mm"])
+            if isinstance(overmold_cfg, dict) and overmold_cfg.get("reach_depth_mm") is not None
+            else None
+        )
+        overmold_recess_mm = None
+        if face in {"north", "south", "east", "west"} and (
+            (protrusion <= 0.0 and t_wall >= 1.6 - 1e-9)
+            or (reach_depth is not None and recess > reach_depth + 1e-9)
+        ):
+            rem_wall = max(1.0, min_feature)
+            pocket_depth = round(max(0.0, t_wall - rem_wall), 4)
+            if pocket_depth >= 0.30:
+                u_span = outer_l if face in {"east", "west"} else outer_w
+                u_wall_lo = -u_span / 2.0 + u_recess_margin
+                u_wall_hi = u_span / 2.0 - u_recess_margin
+                z_wall_lo = outer_z_min + z_recess_margin
+                z_wall_hi = outer_z_max - z_recess_margin
+
+                u_lo = max(u_wall_lo, u_cad - cutout_w / 2.0 - 2.0)
+                u_hi = min(u_wall_hi, u_cad + cutout_w / 2.0 + 2.0)
+                z_lo = max(z_wall_lo, z_raw - cutout_h / 2.0 - 2.0)
+                z_hi = min(z_wall_hi, z_raw + cutout_h / 2.0 + 2.0)
+
+                if (
+                    u_lo <= u_cad - cutout_w / 2.0 + 1e-6
+                    and u_hi >= u_cad + cutout_w / 2.0 - 1e-6
+                    and z_lo <= z_raw - cutout_h / 2.0 + 1e-6
+                    and z_hi >= z_raw + cutout_h / 2.0 - 1e-6
+                    and ((u_hi - u_lo) > cutout_w + 0.20 or (z_hi - z_lo) > cutout_h + 0.20)
+                ):
+                    overmold_recess_mm = {
+                        "enabled": True,
+                        "width_mm": round(u_hi - u_lo, 4),
+                        "height_mm": round(z_hi - z_lo, 4),
+                        "depth_mm": pocket_depth,
+                        "corner_radius_mm": 1.0,
+                        "center_on_face_cad_mm": [
+                            round((u_lo + u_hi) / 2.0, 4),
+                            round((z_lo + z_hi) / 2.0, 4),
+                        ],
+                    }
+
+        cutouts.append(
+            {
+                "designator": des,
+                "connector_type": conn["connector_type"],
+                "access_face": face,
+                "shape": prof["shape"],
+                "nominal_width_mm": round(nom_w, 4),
+                "nominal_height_mm": round(nom_h, 4),
+                "cutout_width_mm": cutout_w,
+                "cutout_height_mm": cutout_h,
+                "corner_radius_mm": round(float(prof.get("corner_radius_mm", 0.5)), 4),
+                "center_on_face_cad_mm": [round(u_cad, 4), round(z_raw, 4)],
+                "entry_chamfer_mm": 0.40,
+                "half_clearance_wc_mm": c_stack["G0_wc_mm"],
+                "half_clearance_rss_mm": c_stack["G0_rss_mm"],
+                "applied_half_clearance_mm": half_clr,
+                "overmold_recess_mm": overmold_recess_mm,
+            }
+        )
+
     flange_mount = None
     if goal == "flange_mount":
         flange_mount = {
@@ -576,20 +623,6 @@ def solve_enclosure(
             "upper_clamp_height_mm": 1.0,
             "clamp_z_gap_mm": 0.05,
         }
-
-    top_bottom_edge_finish = (
-        {"style": "chamfer", "size_mm": 0.5}
-        if process == "cnc_alu"
-        else {"style": "fillet", "size_mm": 0.8}
-    )
-
-    outer_fillet = OUTER_FILLET_BY_PROCESS[process]
-    if process == "cnc_alu":
-        # Rule A18: ensure internal pocket fillet r_inner >= 1.0 mm and depth / (2 * r_inner) <= 4.0
-        max_pocket_depth = max(inner_z_max - parting_z, parting_z - inner_z_min, 0.0)
-        req_r_inner = max(1.0, max_pocket_depth / 8.0)
-        req_r_outer = math.ceil((t_wall + req_r_inner) * 2.0) / 2.0
-        outer_fillet = max(outer_fillet, req_r_outer)
 
     spec: dict[str, Any] = {
         "schema_version": "1.0.0",

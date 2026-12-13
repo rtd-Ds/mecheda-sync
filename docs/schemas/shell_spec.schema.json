@@ -353,7 +353,13 @@
               "width_mm": { "type": "number", "exclusiveMinimum": 0 },
               "height_mm": { "type": "number", "exclusiveMinimum": 0 },
               "depth_mm": { "type": "number", "minimum": 0 },
-              "corner_radius_mm": { "type": "number", "minimum": 0 }
+              "corner_radius_mm": { "type": "number", "minimum": 0 },
+              "center_on_face_cad_mm": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "number" }
+              }
             }
           }
         }

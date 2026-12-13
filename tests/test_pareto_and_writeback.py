@@ -20,7 +20,7 @@ CASE1_DIR = REPO_ROOT / "examples" / "case1_compact_mcu"
 CASE2_DIR = REPO_ROOT / "examples" / "case2_power_thermal"
 
 
-def test_p92_resin_hdt_gate_vetoes_48c_shell_below_60c_touch_limit() -> None:
+def test_p92_resin_hdt_gate_vetoes_49c_shell_below_60c_touch_limit() -> None:
     # 0.6W on 2500 mm^2 at h=10 -> R_conv=40 K/W -> T_shell = 25 + 24 = 49.0 C
     # Below 60 C human touch limit, but ABOVE 46 C resin 9000R HDT -> D02 MUST fail!
     net = solve_thermal_network(
@@ -86,8 +86,30 @@ def test_p92_cli_explore_on_case1_and_case2(tmp_path: Path) -> None:
     assert cli_main(["extract", str(CASE2_DIR / "project" / "power_thermal.eprj3"), "--override", str(ov2), "--out", str(bf2)]) == 0
     assert cli_main(["explore", str(bf2), "--override", str(ov2), "--out", str(p2)]) == 0
     rep2 = json.loads(p2.read_text(encoding="utf-8"))
+    assert rep2["evaluation_stage"] == "analytical_solver_screening"
     assert rep2["recommended_candidate_id"] is not None
     assert rep2["recommended_candidate_id"].startswith("cnc_alu__")
+
+    # Full B-rep CAD verified Pareto mode (--verify-cad): measures real B-rep draft/C03/A17/E09
+    p1_cad = tmp_path / "pareto1_cad.json"
+    assert cli_main([
+        "explore",
+        str(bf1),
+        "--processes",
+        "3d_print_resin,injection_mold",
+        "--goals",
+        "standard",
+        "--verify-cad",
+        "--out",
+        str(p1_cad),
+    ]) == 0
+    rep1_cad = json.loads(p1_cad.read_text(encoding="utf-8"))
+    assert rep1_cad["evaluation_stage"] == "cad_brep_verified"
+    by_id = {c["candidate_id"]: c for c in rep1_cad["candidates"]}
+    assert by_id["3d_print_resin__standard"]["feasible"] is True
+    assert by_id["3d_print_resin__standard"]["cad_verified"] is True
+    assert by_id["injection_mold__standard"]["feasible"] is False
+    assert "A04" in by_id["injection_mold__standard"]["veto_rule_ids"]
 
 
 def test_p92_level1_writeback_boss_keepout_rings_and_pedestal_markers(tmp_path: Path) -> None:
@@ -106,12 +128,16 @@ def test_p92_level1_writeback_boss_keepout_rings_and_pedestal_markers(tmp_path: 
     assert "upsert_height_rule" in actions
     assert "upsert_boss_keepout_region" in actions
     assert "upsert_thermal_pedestal_region" in actions
+    assert "upsert_pedestal_height_rule" in actions
+    assert "bind_pedestal_height_rule_selector" in actions
 
     parsed = parse_epcb2_documents(work_dir / "pcb" / "PCB1.epcb2")["pcb"]
     boss_regions = [k for k in parsed if k[0] == "REGION" and k[1].startswith("MECHEDA_BOSS_KO_")]
     ped_regions = [k for k in parsed if k[0] == "REGION" and k[1].startswith("MECHEDA_PED_")]
     assert len(boss_regions) == len(spec["fastening"]["screw_bosses"])
     assert len(ped_regions) == len(spec["thermal_solution"]["pedestals"])
+
+    global_h_mil = parsed[("RULE", '["RULE","HEIGHT","MECHEDA_L1_HEIGHT"]')]["ruleContext"]["maxHeight"]
 
     # Verify non-overlapping boss keepout rings use PROHIBIT + ["COMPONENT"]
     for key in boss_regions:
@@ -122,5 +148,19 @@ def test_p92_level1_writeback_boss_keepout_rings_and_pedestal_markers(tmp_path: 
             assert rec["prohibitType"] == ["COMPONENT"]
     for key in ped_regions:
         rec = parsed[key]
+        des = key[1].removeprefix("MECHEDA_PED_")
         assert rec["regionType"] == "CONSTRAINT"
         assert rec["name"].startswith("MechEDA_ThermalPad_")
+        ped_rule_key = ("RULE", f'["RULE","HEIGHT","MECHEDA_PED_H_{des}"]')
+        ped_sel_key = ("RULE_SELECTOR", f"MECHEDA_PED_SEL_{des}")
+        assert ped_rule_key in parsed
+        assert ped_sel_key in parsed
+        assert parsed[ped_sel_key]["ruleSelect"] == ["REGION", key[1]]
+        assert 0 < parsed[ped_rule_key]["ruleContext"]["maxHeight"] < global_h_mil
+        # Official EasyEDA Pro REGION path is nested any[][] (single ring wrapped in outer list)
+        assert isinstance(rec["path"], list) and len(rec["path"]) == 1 and isinstance(rec["path"][0], list)
+
+    # Round-trip re-extraction must resolve distinct local pedestal max_height_mm vs global envelope
+    bf_after = extract_board_features(proj, override=ov)
+    kr_by_id = {kr["region_id"]: kr for kr in bf_after["keepout_regions"]}
+    assert kr_by_id["MECHEDA_L1_ENVELOPE"]["max_height_mm"] > kr_by_id["MECHEDA_PED_U1"]["max_height_mm"] > 0

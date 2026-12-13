@@ -117,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--markdown", type=Path, default=None, help="Optional Markdown summary report output path.")
     p_exp.add_argument("--processes", type=str, default=None, help="Comma-separated process list (default: all 4).")
     p_exp.add_argument("--goals", type=str, default=None, help="Comma-separated goal list (default: auto).")
+    p_exp.add_argument("--verify-cad", action="store_true", help="Build B-rep CAD and run all 29 rules on each feasible candidate.")
     p_exp.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
     subparsers.add_parser("mcp", help="Run the MechEDA-Sync stdio MCP Server for AI agents.")
@@ -314,6 +315,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 processes=procs,
                 goals=goals,
                 source_board_sha256=sha256_file(args.board_features),
+                verify_cad=bool(args.verify_cad),
             )
             _write_json_atomic(args.out, pareto_rep)
             if args.markdown is not None:

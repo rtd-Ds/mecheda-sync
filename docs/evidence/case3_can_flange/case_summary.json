@@ -26,46 +26,46 @@
     "error_failures": 0,
     "warning_count": 0
   },
-  "thermal_max_tj_c": 122.12,
-  "thermal_case_temp_c": 49.0,
+  "thermal_max_tj_c": 104.76,
+  "thermal_case_temp_c": 31.63,
   "writeback_status": "committed_unverified",
   "steps": [
     {
       "step": "extract",
       "ok": true,
-      "elapsed_s": 0.006,
+      "elapsed_s": 0.014,
       "note": "板框 75.00×50.00 mm，4 器件，4 安装孔，2 连接器"
     },
     {
-      "step": "solve_baseline(standard)",
+      "step": "solve_baseline(3d_print_nylon/standard)",
       "ok": true,
-      "elapsed_s": 0.006,
+      "elapsed_s": 0.012,
       "note": "基线外廓 79.50×54.50×17.60 mm (体积 76256.4 mm³)"
     },
     {
       "step": "solve(3d_print_nylon/flange_mount)",
       "ok": true,
-      "elapsed_s": 0.004,
+      "elapsed_s": 0.013,
       "note": "外廓 79.50×54.50×17.60 mm，C01 WC=0.825 / RSS=0.657 mm"
     },
     {
       "step": "build-cad",
       "ok": true,
-      "elapsed_s": 0.853,
+      "elapsed_s": 3.298,
       "note": "生成 6 个独立 CAD 工件（单件 STL + 装配 STEP）"
     },
     {
       "step": "verify",
       "ok": true,
-      "elapsed_s": 0.506,
+      "elapsed_s": 2.29,
       "note": "status=passed，C03=0.000000 mm³，E09 max_diff=0.0001 mm，fail=0"
     },
     {
       "step": "writeback(L2)",
       "ok": true,
-      "elapsed_s": 0.012,
+      "elapsed_s": 0.053,
       "note": "status=committed_unverified，已生成 .bak 备份，迁移器件 1 个"
     }
   ],
-  "generated_at": "2026-12-12T14:15:05.450027+00:00"
+  "generated_at": "2026-12-13T05:18:00.590997+00:00"
 }

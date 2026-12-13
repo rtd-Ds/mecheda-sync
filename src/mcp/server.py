@@ -274,6 +274,7 @@ def create_mcp_server() -> MCPServer:
         markdown_path: str | None = None,
         processes: list[str] | None = None,
         goals: list[str] | None = None,
+        verify_cad: bool = False,
     ) -> dict[str, Any]:
         try:
             bf_p = Path(board_features_path)
@@ -285,6 +286,7 @@ def create_mcp_server() -> MCPServer:
                 processes=processes,
                 goals=goals,
                 source_board_sha256=sha256_file(bf_p),
+                verify_cad=verify_cad,
             )
             out = Path(out_path)
             _write_json_atomic(out, pareto_rep)
@@ -296,6 +298,7 @@ def create_mcp_server() -> MCPServer:
                 "ok": True,
                 "out_path": str(out),
                 "markdown_path": markdown_path,
+                "evaluation_stage": pareto_rep["evaluation_stage"],
                 "summary": pareto_rep["summary"],
                 "pareto_front_ids": pareto_rep["pareto_front_ids"],
                 "recommended_candidate_id": pareto_rep["recommended_candidate_id"],

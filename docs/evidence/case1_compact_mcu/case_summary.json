@@ -33,39 +33,39 @@
     {
       "step": "extract",
       "ok": true,
-      "elapsed_s": 0.006,
+      "elapsed_s": 0.024,
       "note": "板框 52.00×36.00 mm，5 器件，4 安装孔，1 连接器"
     },
     {
-      "step": "solve_baseline(standard)",
+      "step": "solve_baseline(3d_print_resin/standard)",
       "ok": true,
-      "elapsed_s": 0.005,
+      "elapsed_s": 0.02,
       "note": "基线外廓 56.90×40.90×11.20 mm (体积 26064.6 mm³)"
     },
     {
       "step": "solve(3d_print_resin/compact)",
       "ok": true,
-      "elapsed_s": 0.004,
+      "elapsed_s": 0.013,
       "note": "外廓 55.60×39.60×8.80 mm，C01 WC=0.700 / RSS=0.545 mm"
     },
     {
       "step": "build-cad",
       "ok": true,
-      "elapsed_s": 0.653,
+      "elapsed_s": 3.376,
       "note": "生成 6 个独立 CAD 工件（单件 STL + 装配 STEP）"
     },
     {
       "step": "verify",
       "ok": true,
-      "elapsed_s": 0.43,
+      "elapsed_s": 2.354,
       "note": "status=passed，C03=0.000000 mm³，E09 max_diff=0.0001 mm，fail=0"
     },
     {
       "step": "writeback(L1)",
       "ok": true,
-      "elapsed_s": 0.012,
+      "elapsed_s": 0.071,
       "note": "status=committed_unverified，已生成 .bak 备份"
     }
   ],
-  "generated_at": "2026-12-12T14:14:57.882250+00:00"
+  "generated_at": "2026-12-13T05:17:50.369737+00:00"
 }

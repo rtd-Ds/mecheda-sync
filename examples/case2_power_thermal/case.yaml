@@ -1,6 +1,6 @@
 case_id: case2_power_thermal
-title: "案例 2：大功率驱动模块功耗翻倍（2×）热耦合散热"
-description: "面向功率驱动模块（90×65 mm，搭载 ST L7805CD2T-TR D²PAK 与功率 MOSFET Q1），在功耗翻倍（2×）工况下切换至 CNC 6061 铝合金壳体，耦合 Laird Tflex 300 导热硅胶垫（k=1.2 W/(m·K)、25% 压缩率）与顶部散热格栅，联立求解多热源共享壁温网络（D01/D02/D03/E02）并完成 Level 1 限高区回写。"
+title: "案例 2：大功率驱动模块 3.5W 高热流耦合散热（跨工艺对比）"
+description: "面向功率驱动模块（90×65 mm，搭载 ST L7805CD2T-TR D²PAK U1=2.0W 与功率 MOSFET Q1=1.5W，总功耗 3.50W），对比光敏树脂基线（触发 9000R HDT 46°C 软化与结温超 150°C 否决），切换至 CNC 6061 铝合金壳体，由内顶导热凸台精确压紧 Laird Tflex 300 导热硅胶垫（k=1.2 W/(m·K)、25% 压缩率）配合外顶盲槽散热鳍片，联立求解动态表面积热阻网络（D01/D02/D03/E02）并完成 Level 1 螺丝柱禁布环与导热凸台局部限高回写。"
 project: "project/power_thermal.eprj3"
 process: "cnc_alu"
 goal: "thermal_coupled"

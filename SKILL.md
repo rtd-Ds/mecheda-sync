@@ -85,7 +85,7 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 | 5. 回写 | `mecheda writeback <proj.eprj3> shell_spec.json --level <1\|2> [--allow-ripup] [--moves <json>] [--skip-cli-verify] [--json]` | `mecheda_writeback` | 校验 `shell_spec` 与工程血缘一致 → 非破坏性备份（首次 `.bak`、后续带时间戳）→ Level 1 写 `REGION` + 数值 `HEIGHT RULE` + `RULE_SELECTOR`，Level 2 执行器件迁移与局部拆线 → 校验 `format validate` + `drc_before/after` 差分（`--skip-cli-verify` 仅作离线盘面模式且状态标 `committed_unverified`） |
 | 0. 诊断 | `mecheda doctor [--json]` | `mecheda_doctor` | 检查 Python、build123d/OCP、`lceda-pro` 版本与就绪状态 |
 | 6. 一键案例 | `mecheda run-case examples/<case>/case.yaml --out-dir <dir> [--evidence-dir <dir>] [--skip-cli-verify] [--json]` | `mecheda_run_case` | 按 `case.yaml` 串联 1–5 全流程，输出 `report.md` 验收报告与 `case_summary.json` |
-| 7. 多方案探索 | `mecheda explore board_features.json --out pareto_report.json [--override case_override.yaml] [--markdown pareto.md] [--json]` | `mecheda_explore_pareto` | 遍历 4 工艺 × 目标档位，输出确定性 AI 否决修正台账（`veto_log`）与 4 维 Pareto 非支配前沿（体积/结温/公差/成本） |
+| 7. 多方案探索 | `mecheda explore board_features.json --out pareto_report.json [--override case_override.yaml] [--markdown pareto.md] [--verify-cad] [--json]` | `mecheda_explore_pareto` | 遍历 4 工艺 × 目标档位，输出确定性 AI 否决修正台账（`veto_log`）与 4 维 Pareto 非支配前沿（体积/结温/公差/成本；默认快速解析筛选，`--verify-cad` 开启全量 B-rep 建模与 29 条规则实测） |
 
 ---
 

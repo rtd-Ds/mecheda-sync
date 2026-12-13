@@ -1,6 +1,6 @@
 {
   "case_id": "case2_power_thermal",
-  "title": "案例 2：大功率驱动模块功耗翻倍（2×）热耦合散热",
+  "title": "案例 2：大功率驱动模块 3.5W 高热流耦合散热（跨工艺对比）",
   "process": "cnc_alu",
   "goal": "thermal_coupled",
   "datum_mode": "screw_clearance_hole",
@@ -11,7 +11,7 @@
     15.5
   ],
   "outer_volume_mm3": 100280.76,
-  "baseline_volume_delta_pct": 0.0,
+  "baseline_volume_delta_pct": -8.38,
   "G0_wc_mm": 0.575,
   "G0_rss_mm": 0.475,
   "interference_volume_mm3": 0.0,
@@ -26,46 +26,46 @@
     "error_failures": 0,
     "warning_count": 0
   },
-  "thermal_max_tj_c": 63.46,
-  "thermal_case_temp_c": 53.0,
+  "thermal_max_tj_c": 106.33,
+  "thermal_case_temp_c": 54.03,
   "writeback_status": "committed_unverified",
   "steps": [
     {
       "step": "extract",
       "ok": true,
-      "elapsed_s": 0.006,
+      "elapsed_s": 0.015,
       "note": "板框 90.00×65.00 mm，4 器件，4 安装孔，2 连接器"
     },
     {
-      "step": "solve_baseline(standard)",
+      "step": "solve_baseline(3d_print_resin/standard)",
       "ok": true,
-      "elapsed_s": 0.005,
-      "note": "基线外廓 93.90×68.90×15.50 mm (体积 100280.8 mm³)"
+      "elapsed_s": 0.012,
+      "note": "基线外廓 94.90×69.90×16.50 mm (体积 109453.2 mm³)"
     },
     {
       "step": "solve(cnc_alu/thermal_coupled)",
       "ok": true,
-      "elapsed_s": 0.004,
+      "elapsed_s": 0.018,
       "note": "外廓 93.90×68.90×15.50 mm，C01 WC=0.575 / RSS=0.475 mm"
     },
     {
       "step": "build-cad",
       "ok": true,
-      "elapsed_s": 0.68,
+      "elapsed_s": 3.282,
       "note": "生成 4 个独立 CAD 工件（单件 STL + 装配 STEP）"
     },
     {
       "step": "verify",
       "ok": true,
-      "elapsed_s": 0.403,
+      "elapsed_s": 0.945,
       "note": "status=passed，C03=0.000000 mm³，E09 max_diff=0.0001 mm，fail=0"
     },
     {
       "step": "writeback(L1)",
       "ok": true,
-      "elapsed_s": 0.011,
+      "elapsed_s": 0.032,
       "note": "status=committed_unverified，已生成 .bak 备份"
     }
   ],
-  "generated_at": "2026-12-12T14:15:36.368341+00:00"
+  "generated_at": "2026-12-13T05:17:54.797245+00:00"
 }

@@ -170,15 +170,26 @@ def _render_evidence_markdown(
                 )
 
     if thermal and thermal.get("enabled"):
+        cooling_mode = thermal.get("cooling_mode", "passive")
         vent_cnt = int(thermal.get("vent_slot_count") or 0)
+        fin_cnt = int(thermal.get("fin_groove_count") or 0)
+        ped_cnt = len(thermal.get("pedestals") or [])
+        a_conv = thermal.get("effective_conv_area_mm2")
+        if cooling_mode == "conduction_pedestal":
+            cool_desc = f"内顶导热凸台 (`{ped_cnt}` 处) + 外顶盲槽散热鳍片 (`{fin_cnt}` 槽)"
+        elif vent_cnt > 0:
+            cool_desc = f"顶部通风百叶格栅 (`{vent_cnt}` 槽)"
+        else:
+            cool_desc = "被动自然对流"
+        a_conv_desc = f"，动态对流面积 `{float(a_conv):.1f} mm²`" if a_conv is not None else ""
         lines.extend(
             [
                 "",
                 "## 四、 热耦合网络求解结果（`D01` / `D02` / `D03` / `E02`）",
                 "",
-                f"- 环境温度 `T_ambient`：`{float(thermal.get('ambient_temp_c', 25.0)):.1f} °C`",
+                f"- 环境温度 `T_ambient`：`{float(thermal.get('ambient_temp_c', 25.0)):.1f} °C`{a_conv_desc}",
                 f"- 共享外壳壁温 `T_shell_outer`：`{float(thermal.get('max_shell_surface_temp_c', 25.0)):.2f} °C`（总功耗 `{float(thermal.get('total_power_w', 0.0)):.2f} W`）",
-                f"- 散热格栅：`{'已启用 (' + str(vent_cnt) + ' 槽)' if vent_cnt > 0 else '未启用'}` | `D01={thermal.get('d01_verdict')}` / `D02={thermal.get('d02_verdict')}`",
+                f"- 散热结构：{cool_desc} | `D01={thermal.get('d01_verdict')}` / `D02={thermal.get('d02_verdict')}`",
                 "",
                 "| 热源位号 | 功耗 (W) | 预测结温 `T_j` (°C) | 许用上限 `T_j_max` (°C) | 温裕 (°C) | 导热垫压缩率 |",
                 "| :--- | :---: | :---: | :---: | :---: | :---: |",

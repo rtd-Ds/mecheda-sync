@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Sequence
 
 from mecheda import __version__
@@ -56,8 +60,14 @@ def explore_pareto_candidates(
     goals: Sequence[str] | None = None,
     datum_modes: Sequence[str | None] | None = None,
     source_board_sha256: str | None = None,
+    verify_cad: bool = False,
 ) -> dict[str, Any]:
-    """Evaluate process x goal x datum candidates, emit veto_log and 4D Pareto non-dominated front."""
+    """Evaluate process x goal x datum candidates, emit veto_log and 4D Pareto non-dominated front.
+
+    When verify_cad=False (default fast analytical screening), evaluates solver constraints and
+    known prismatic draft specification. When verify_cad=True, builds B-rep CAD and runs all 29
+    rules (C03 boolean overlap, A17 STL 2-manifold, A04/A05 measured B-rep draft, E09) per candidate.
+    """
     validate_against_schema(board_features, "board_features.schema.json")
     constraints = load_constraints()
     applied_ov = validate_case_override_dict(override) if override else {}
@@ -79,156 +89,213 @@ def explore_pareto_candidates(
     candidates: list[dict[str, Any]] = []
     veto_log: list[dict[str, Any]] = []
 
-    for proc in proc_list:
-        profile = constraints["process_profiles"].get(proc)
-        if not profile:
-            raise MechEDAError(
-                ErrorCode.ERR_PROCESS_CONSTRAINT_BLOCKER,
-                f"Unsupported process in explore: {proc!r}",
-            )
-        cost_idx = float(profile.get("relative_cost_index", 1.0))
-        hdt_c = profile.get("hdt_temp_c")
-        touch_c = float(profile["max_touch_surface_temp_c"])
+    cad_work_dir: Path | None = None
+    bf_tmp_path: Path | None = None
+    if verify_cad:
+        from mecheda.cad.enclosure_builder import build_enclosure_cad
+        from mecheda.cad.verifier import verify_build_artifacts
+        from mecheda.solver.rules import sha256_file
 
-        for goal in goal_list:
-            for dmode in datum_list:
-                cand_id = f"{proc}__{goal}" + (f"__{dmode}" if (multi_datum and dmode) else "")
-                cand_ov = dict(applied_ov) if applied_ov else {}
-                if dmode is not None:
-                    cand_ov["datum_mode"] = dmode
-                eff_ov = cand_ov if cand_ov else None
+        cad_work_dir = Path(tempfile.mkdtemp(prefix="mecheda_pareto_cad_"))
+        bf_tmp_path = cad_work_dir / "board_features.json"
+        bf_tmp_path.write_text(json.dumps(board_features, indent=2, ensure_ascii=False), encoding="utf-8")
+        bf_sha = sha256_file(bf_tmp_path)
 
-                try:
-                    spec = solve_enclosure(
-                        board_features,
-                        process=proc,
-                        goal=goal,
-                        override=eff_ov,
-                        source_board_sha256=bf_sha,
+    try:
+        for proc in proc_list:
+            profile = constraints["process_profiles"].get(proc)
+            if not profile:
+                raise MechEDAError(
+                    ErrorCode.ERR_PROCESS_CONSTRAINT_BLOCKER,
+                    f"Unsupported process in explore: {proc!r}",
+                )
+            cost_idx = float(profile.get("relative_cost_index", 1.0))
+            hdt_c = profile.get("hdt_temp_c")
+            touch_c = float(profile["max_touch_surface_temp_c"])
+
+            for goal in goal_list:
+                for dmode in datum_list:
+                    cand_id = f"{proc}__{goal}" + (f"__{dmode}" if (multi_datum and dmode) else "")
+                    cand_ov = dict(applied_ov) if applied_ov else {}
+                    if dmode is not None:
+                        cand_ov["datum_mode"] = dmode
+                    eff_ov = cand_ov if cand_ov else None
+
+                    try:
+                        spec = solve_enclosure(
+                            board_features,
+                            process=proc,
+                            goal=goal,
+                            override=eff_ov,
+                            source_board_sha256=bf_sha,
+                        )
+                    except MechEDAError as exc:
+                        rule_ids: list[str] = []
+                        if isinstance(exc.details, dict):
+                            if isinstance(exc.details.get("conflicting_rule_ids"), list):
+                                rule_ids = [str(r) for r in exc.details["conflicting_rule_ids"]]
+                            elif exc.details.get("rule_id"):
+                                rule_ids = [str(exc.details["rule_id"])]
+                        if not rule_ids:
+                            rule_ids = [exc.code.value]
+                        fix = _build_remediation(proc, goal, rule_ids)
+                        veto_log.append(
+                            {
+                                "candidate_id": cand_id,
+                                "process": proc,
+                                "goal": goal,
+                                "datum_mode": dmode or applied_ov.get("datum_mode") or "auto",
+                                "veto_rule_ids": rule_ids,
+                                "reason": exc.message,
+                                "recommended_fix": fix,
+                            }
+                        )
+                        candidates.append(
+                            {
+                                "candidate_id": cand_id,
+                                "process": proc,
+                                "goal": goal,
+                                "datum_mode": dmode or applied_ov.get("datum_mode") or "auto",
+                                "feasible": False,
+                                "cad_verified": False,
+                                "on_pareto_front": False,
+                                "veto_rule_ids": rule_ids,
+                                "reason": exc.message,
+                                "objectives": None,
+                            }
+                        )
+                        continue
+
+                    enc = spec["enclosure"]
+                    ts = spec["tolerance_stackup"]
+                    th = spec.get("thermal_solution") or {}
+                    srcs = th.get("sources") or []
+
+                    outer_vol = float(enc["outer_volume_mm3"])
+                    g0_sel = float(ts["selected_half_clearance_mm"])
+                    ambient_c = float(th.get("ambient_temp_c", 25.0))
+                    t_shell = (
+                        float(th["max_shell_surface_temp_c"])
+                        if th.get("enabled") and th.get("max_shell_surface_temp_c") is not None
+                        else ambient_c
                     )
-                except MechEDAError as exc:
-                    rule_ids: list[str] = []
-                    if isinstance(exc.details, dict):
-                        if isinstance(exc.details.get("conflicting_rule_ids"), list):
-                            rule_ids = [str(r) for r in exc.details["conflicting_rule_ids"]]
-                        elif exc.details.get("rule_id"):
-                            rule_ids = [str(exc.details["rule_id"])]
-                    if not rule_ids:
-                        rule_ids = [exc.code.value]
-                    fix = _build_remediation(proc, goal, rule_ids)
-                    veto_log.append(
-                        {
-                            "candidate_id": cand_id,
-                            "process": proc,
-                            "goal": goal,
-                            "datum_mode": dmode or applied_ov.get("datum_mode") or "auto",
-                            "veto_rule_ids": rule_ids,
-                            "reason": exc.message,
-                            "recommended_fix": fix,
-                        }
+                    max_tj = (
+                        max(float(s["t_junction_est_c"]) for s in srcs)
+                        if srcs
+                        else ambient_c
                     )
+
+                    veto_rules: list[str] = []
+                    reasons: list[str] = []
+                    cad_verified = False
+
+                    if verify_cad and cad_work_dir is not None and bf_tmp_path is not None:
+                        cand_dir = cad_work_dir / cand_id
+                        cand_dir.mkdir(parents=True, exist_ok=True)
+                        ss_tmp = cand_dir / "shell_spec.json"
+                        ss_tmp.write_text(json.dumps(spec, indent=2, ensure_ascii=False), encoding="utf-8")
+                        try:
+                            build_enclosure_cad(
+                                board_features,
+                                spec,
+                                cand_dir / "cad",
+                                board_features_path=bf_tmp_path,
+                                shell_spec_path=ss_tmp,
+                            )
+                            rep = verify_build_artifacts(
+                                cand_dir / "cad" / "run_manifest.json",
+                                bf_tmp_path,
+                                ss_tmp,
+                            )
+                            cad_verified = True
+                            for r in rep.get("rules", []):
+                                if r.get("verdict") == "fail":
+                                    veto_rules.append(str(r["rule_id"]))
+                                    reasons.append(f"{r['rule_id']}: {r['evidence']}")
+                        except MechEDAError as exc:
+                            veto_rules.append(exc.code.value)
+                            reasons.append(exc.message)
+                    else:
+                        if th.get("enabled") and srcs:
+                            if th.get("d01_verdict") == "fail":
+                                veto_rules.append("D01")
+                                reasons.append(f"Junction/case temperature limit exceeded (max T_j={max_tj:.2f}C).")
+                            if th.get("d02_verdict") == "fail":
+                                veto_rules.append("D02")
+                                lim = min(touch_c, float(hdt_c)) if hdt_c is not None else touch_c
+                                if hdt_c is not None and t_shell > float(hdt_c):
+                                    reasons.append(
+                                        f"Outer shell temp {t_shell:.2f}C exceeds material HDT {float(hdt_c):.1f}C (limit {lim:.1f}C)."
+                                    )
+                                else:
+                                    reasons.append(f"Outer shell temp {t_shell:.2f}C exceeds touch limit {lim:.1f}C.")
+                            for s in srcs:
+                                if (float(s["t_j_max_c"]) - float(s["t_junction_est_c"])) < 15.0 - 1e-9:
+                                    if "E02" not in veto_rules:
+                                        veto_rules.append("E02")
+                                        reasons.append("Thermal derating margin < 15.0C.")
+                                if s.get("power_rated_w") is not None:
+                                    if (float(s["power_w"]) / float(s["power_rated_w"])) * 100.0 > 80.0 + 1e-9:
+                                        if "E02" not in veto_rules:
+                                            veto_rules.append("E02")
+                                            reasons.append("Component power derating > 80%.")
+
+                        if proc == "injection_mold":
+                            veto_rules.extend(["A04", "A05"])
+                            reasons.append(
+                                "Analytical pre-check: parametric generator builds 0.0 deg vertical sidewalls "
+                                "(injection_mold requires >= 1.0 deg outer / >= 0.5 deg inner draft)."
+                            )
+
+                    feasible = len(veto_rules) == 0
+                    objectives = {
+                        "outer_volume_mm3": round(outer_vol, 2),
+                        "max_t_junction_c": round(max_tj, 2),
+                        "G0_selected_mm": round(g0_sel, 4),
+                        "relative_cost_index": round(cost_idx, 2),
+                    }
+
+                    if not feasible:
+                        reason_str = " ".join(reasons)
+                        veto_log.append(
+                            {
+                                "candidate_id": cand_id,
+                                "process": proc,
+                                "goal": goal,
+                                "datum_mode": spec["datum_mode"],
+                                "veto_rule_ids": veto_rules,
+                                "reason": reason_str,
+                                "recommended_fix": _build_remediation(proc, goal, veto_rules),
+                            }
+                        )
+
                     candidates.append(
                         {
                             "candidate_id": cand_id,
                             "process": proc,
                             "goal": goal,
-                            "datum_mode": dmode or applied_ov.get("datum_mode") or "auto",
-                            "feasible": False,
-                            "on_pareto_front": False,
-                            "veto_rule_ids": rule_ids,
-                            "reason": exc.message,
-                            "objectives": None,
-                        }
-                    )
-                    continue
-
-                enc = spec["enclosure"]
-                ts = spec["tolerance_stackup"]
-                th = spec.get("thermal_solution") or {}
-                srcs = th.get("sources") or []
-
-                outer_vol = float(enc["outer_volume_mm3"])
-                g0_sel = float(ts["selected_half_clearance_mm"])
-                ambient_c = float(th.get("ambient_temp_c", 25.0))
-                t_shell = (
-                    float(th["max_shell_surface_temp_c"])
-                    if th.get("enabled") and th.get("max_shell_surface_temp_c") is not None
-                    else ambient_c
-                )
-                max_tj = (
-                    max(float(s["t_junction_est_c"]) for s in srcs)
-                    if srcs
-                    else ambient_c
-                )
-
-                veto_rules: list[str] = []
-                reasons: list[str] = []
-
-                if th.get("enabled") and srcs:
-                    if th.get("d01_verdict") == "fail":
-                        veto_rules.append("D01")
-                        reasons.append(f"Junction/case temperature limit exceeded (max T_j={max_tj:.2f}C).")
-                    if th.get("d02_verdict") == "fail":
-                        veto_rules.append("D02")
-                        lim = min(touch_c, float(hdt_c)) if hdt_c is not None else touch_c
-                        if hdt_c is not None and t_shell > float(hdt_c):
-                            reasons.append(
-                                f"Outer shell temp {t_shell:.2f}C exceeds material HDT {float(hdt_c):.1f}C (limit {lim:.1f}C)."
-                            )
-                        else:
-                            reasons.append(f"Outer shell temp {t_shell:.2f}C exceeds touch limit {lim:.1f}C.")
-                    for s in srcs:
-                        if (float(s["t_j_max_c"]) - float(s["t_junction_est_c"])) < 15.0 - 1e-9:
-                            if "E02" not in veto_rules:
-                                veto_rules.append("E02")
-                                reasons.append("Thermal derating margin < 15.0C.")
-                        if s.get("power_rated_w") is not None:
-                            if (float(s["power_w"]) / float(s["power_rated_w"])) * 100.0 > 80.0 + 1e-9:
-                                if "E02" not in veto_rules:
-                                    veto_rules.append("E02")
-                                    reasons.append("Component power derating > 80%.")
-
-                if proc == "injection_mold":
-                    veto_rules.extend(["A04", "A05"])
-                    reasons.append("Prismatic shell has 0.0 deg sidewall draft (injection_mold requires >= 1.0 deg outer / >= 0.5 deg inner).")
-
-                feasible = len(veto_rules) == 0
-                objectives = {
-                    "outer_volume_mm3": round(outer_vol, 2),
-                    "max_t_junction_c": round(max_tj, 2),
-                    "G0_selected_mm": round(g0_sel, 4),
-                    "relative_cost_index": round(cost_idx, 2),
-                }
-
-                if not feasible:
-                    reason_str = " ".join(reasons)
-                    veto_log.append(
-                        {
-                            "candidate_id": cand_id,
-                            "process": proc,
-                            "goal": goal,
                             "datum_mode": spec["datum_mode"],
+                            "cooling_mode": th.get("cooling_mode") if th else "passive",
+                            "feasible": feasible,
+                            "cad_verified": cad_verified,
+                            "on_pareto_front": False,
                             "veto_rule_ids": veto_rules,
-                            "reason": reason_str,
-                            "recommended_fix": _build_remediation(proc, goal, veto_rules),
+                            "reason": (
+                                " ".join(reasons)
+                                if reasons
+                                else (
+                                    "All 29 B-rep CAD & solver constraints passed."
+                                    if cad_verified
+                                    else "Analytical solver screening passed (run with --verify-cad for B-rep proof)."
+                                )
+                            ),
+                            "t_shell_outer_c": round(t_shell, 2),
+                            "objectives": objectives,
                         }
                     )
-
-                candidates.append(
-                    {
-                        "candidate_id": cand_id,
-                        "process": proc,
-                        "goal": goal,
-                        "datum_mode": spec["datum_mode"],
-                        "cooling_mode": th.get("cooling_mode") if th else "passive",
-                        "feasible": feasible,
-                        "on_pareto_front": False,
-                        "veto_rule_ids": veto_rules,
-                        "reason": " ".join(reasons) if reasons else "All deterministic constraints passed.",
-                        "t_shell_outer_c": round(t_shell, 2),
-                        "objectives": objectives,
-                    }
-                )
+    finally:
+        if cad_work_dir is not None and cad_work_dir.exists():
+            shutil.rmtree(cad_work_dir, ignore_errors=True)
 
     # Compute 4D non-dominated Pareto front among feasible candidates
     feasible_cands = [c for c in candidates if c["feasible"] and c["objectives"] is not None]
@@ -275,6 +342,7 @@ def explore_pareto_candidates(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "solver_version": __version__,
         "source_board_sha256": bf_sha,
+        "evaluation_stage": "cad_brep_verified" if verify_cad else "analytical_solver_screening",
         "objectives_schema": [
             "outer_volume_mm3",
             "max_t_junction_c",
@@ -297,11 +365,12 @@ def explore_pareto_candidates(
 def render_pareto_markdown(pareto_report: dict[str, Any]) -> str:
     """Render deterministic Pareto frontier & AI veto/remediation log as Markdown."""
     s = pareto_report["summary"]
+    stage = pareto_report.get("evaluation_stage", "analytical_solver_screening")
     lines: list[str] = [
         "### 多工艺候选横评与 AI 否决修正台账",
         "",
-        f"- 候选总数：`{s['total_candidates']}` | 可行解：`{s['feasible_count']}` | 确定性否决：`{s['vetoed_count']}` | 4 维 Pareto 前沿：`{s['pareto_front_count']}`",
-        f"- 推荐均衡前沿解：`{pareto_report.get('recommended_candidate_id') or '无可行解'}`",
+        f"- 评估深度：`{stage}` | 候选总数：`{s['total_candidates']}` | 可行解：`{s['feasible_count']}` | 确定性否决：`{s['vetoed_count']}` | 4 维 Pareto 前沿：`{s['pareto_front_count']}`",
+        f"- 推荐均衡前沿解（4 维等权 Min-Max 归一化）：`{pareto_report.get('recommended_candidate_id') or '无可行解'}`",
         "",
         "| 候选方案 | 工艺 | 目标 | 体积 (mm³) | 壳温 / 最高结温 (°C) | 公差 G0 (mm) | 成本指数 | 状态 |",
         "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |",

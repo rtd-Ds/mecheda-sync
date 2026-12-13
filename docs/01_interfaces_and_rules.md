@@ -136,21 +136,28 @@ $$G_0 = G_{\text{safety}} + \Delta_{\text{stackup}}$$
 1. **3D 外壳工业特征几何契约（`shell_spec.json` -> `src/cad` 1:1 真实建模，禁止“有字段无几何”）**
    - **顶/底外圈边缘修饰（`enclosure.top_bottom_edge_finish`）**：可选对象 `{"style": "fillet" | "chamfer" | "none", "size_mm": number}`。`3d_print_*` 与 `injection_mold` 默认顶/底外边缘倒圆角 `R0.80 mm`；`cnc_alu` 默认顶/底外边缘做 `0.50 mm × 45°` 去毛刺倒角。分型面（`Z = parting_plane_z_mm`）外缘保持平直锐边以确保上下盖严密贴合。
    - **导热垫内顶凸台与外顶散热结构（`thermal_solution.cooling_mode` & `thermal_solution.pedestals`）**：
-     - 当 `process == "cnc_alu"` 且存在有效热源时，`cooling_mode = "conduction_pedestal"`：上壳内顶必须针对每个热源向下延伸出真实 B-rep 导热凸台（`pedestals[*]`：记录 `designator`、`center_cad_mm`、`width_mm`、`length_mm`、`protrusion_height_mm`、`bottom_z_mm`、`comp_top_z_mm`、`tim_compressed_mm`），确保凸台底面与器件顶面之间精确留出压缩后导热垫厚度 $t_{\text{compressed}}$（严禁器件与壳顶悬空数毫米空气却按导热垫直触算热阻！）；此时外顶采用不打穿内腔的盲槽散热鳍片（`fin_groove_*`）或实体导热盖，不打穿通孔。
+     - 当 `process == "cnc_alu"` 且存在有效热源时，`cooling_mode = "conduction_pedestal"`：上壳内顶必须针对每个位于 PCB 顶面（`side == "top"`）的真实热源向下延伸出 B-rep 导热凸台（`pedestals[*]`：记录 `designator`、`center_cad_mm`、`width_mm`、`length_mm`、`protrusion_height_mm`、`bottom_z_mm`、`comp_top_z_mm`、`tim_compressed_mm`），确保凸台底面与器件顶面之间精确留出压缩后导热垫厚度 $t_{\text{compressed}}$；若热源位号在顶面器件表中不存在，严禁伪造坐标生成假凸台，须跳过并记录 `WARN_PEDESTAL_TARGET_NOT_ON_TOP`。此时外顶采用不打穿内腔的盲槽散热鳍片（`fin_groove_*`）或实体导热盖，不打穿通孔。
      - 当塑料工艺开启 `thermal_coupled` 或无接触式热源时，`cooling_mode = "convection_vents"`，维持顶部通风百叶通槽。
    - **开孔引导喇叭口与插头胶壳避让沉台（`cutouts[*].overmold_recess_mm`）**：
-     - 所有外部开孔必须用构造式四棱台/圆台减法在壳体外壁生成真实的 `entry_chamfer_mm × 45°` 引导倒角；
-     - 当 `wall_thickness + pcb_xy - protrusion > reach_depth`（或厚壁未探出连接器如 Type-C）时，启用 `overmold_recess_mm`（`{"enabled": true, "width_mm": ..., "height_mm": ..., "depth_mm": ..., "corner_radius_mm": 1.0}`）在外壁挖出插头包胶沉台（底壁剩余厚度 `>= max(1.0 mm, min_feature_mm)`），并在 `verifier.py` `C06` 中按减薄后的有效挡墙深度校核可达性。
+     - 所有外部开孔必须用构造式四棱台/圆台减法在壳体外壁生成真实的 `entry_chamfer_mm × 45°` 引导倒角：倒角内起点必须以**主外壁基准面**（或沉台底面）向内 `-entry_chamfer_mm` 起算，向外单调贯通 `local_rim_thickened` 外腰线凸缘，严禁因外腰线加厚削薄普通主壁段的有效倒角深度；
+     - 当 `wall_thickness + pcb_xy - protrusion > reach_depth`（或厚壁 `>= 1.6 mm` 且连接器未探出板边）时，启用 `overmold_recess_mm`（`{"enabled": true, "width_mm": ..., "height_mm": ..., "depth_mm": ..., "corner_radius_mm": 1.0, "center_on_face_cad_mm": [u, z]}`）在外壁挖出插头包胶沉台（底壁剩余厚度 `>= max(1.0 mm, min_feature_mm)`）。沉台四边必须严格夹紧在壳体安全壁面边界内（距顶/底外表面 `>= max(1.0 mm, end_finish + 0.35 mm)`、距竖直外圆角边 `>= max(1.2 mm, 0.85 * outer_fillet)`），严禁切穿顶/底外圆角边；并在 `verifier.py` `C06` 中仅当沉台完全包络开孔四边时按减薄后的有效挡墙深度校核可达性。
    - **止口局部缘口加厚（`split_lip.local_rim_thickened`）物理装配约束**：
-     - 下壳内腔在 `Z <= board_thickness_mm` 区间严禁向内缩窄侵入 `inner_width_mm × inner_length_mm`（否则 PCB 无法垂直装入且触发 `C03` 干涉）。当 `local_rim_thickened == true` 时，采用分型面上下各 `2.0 mm` 范围的 **45° 斜坡过渡外腰线微凸缘（External Rim Collar）** 配合止口中心线外移，使内外止口壁厚均真实达到 `>= min_feature_mm (0.80 mm)`，同时公止口顶端做 `lip_lead_chamfer_mm` 引导收口。
-   - **45° 斜肋加强筋与无孔板边卡槽（`board_edge_slots`）**：螺丝柱加强筋采用 45° 直角三角斜肋（距侧壁 `< 2.5 mm` 自动延伸桥接至内壁）；当 `datum_mode == "board_edge_slot"` 且无螺丝柱时，启用顶层可选对象 `board_edge_slots` 生成下壳托板台阶（`Z <= 0`）与上壳压板限位台（`Z >= board_t + 0.05 mm`）。
+     - 下壳内腔在 `Z <= board_thickness_mm` 区间严禁向内缩窄侵入 `inner_width_mm × inner_length_mm`（否则 PCB 无法垂直装入且触发 `C03` 干涉）。当 `local_rim_thickened == true` 时，采用分型面上下范围的 **45° 斜坡过渡外腰线微凸缘（External Rim Collar）** 配合止口中心线外移，使内外止口壁厚均真实达到 `>= min_feature_mm (0.80 mm)`，同时公止口顶端做 `lip_lead_chamfer_mm` 引导收口。
+   - **45° 斜肋加强筋与无孔板边卡槽（`board_edge_slots`）**：
+     - 螺丝柱加强筋采用严格 **1:1 等直角边（真实 `45.0°` 斜率）** 三角斜肋；当某方向距内侧壁 `< 2.5 mm` 且桥接走廊内无 PCB 器件 3D 包络阻挡时，自动延伸桥接至内壁（若有器件落入走廊则退回标准不桥接 45° 斜肋，防碰撞）；
+     - 当 `datum_mode == "board_edge_slot"` 且无螺丝柱时，启用顶层可选对象 `board_edge_slots`（`{"enabled": bool, "ledge_width_mm": number, "lower_support_height_mm": number, "upper_clamp_height_mm": number, "clamp_z_gap_mm": number}`），生成下壳托板台阶（`Z <= 0`）与上壳避让母止口的悬臂压板台（`Z >= board_t + clamp_z_gap_mm`）。
 
 2. **动态对流面积热模型与 Pareto 多方案探索契约（`mecheda explore` / `pareto_report.json`）**
    - `formulas.solve_thermal_network()` 保留函数签名默认参数 `effective_conv_area_mm2 = 2500.0`（兼容既有黄金单测）；`engine.solve_enclosure()` 则按外壳真实顶面+四侧面外表面积 $A_{\text{conv}} = W_{\text{out}} L_{\text{out}} + 2(W_{\text{out}} + L_{\text{out}}) H_{\text{out}} + A_{\text{fins}}$ 动态计算并写入 `thermal_solution.effective_conv_area_mm2`。
-   - 新增塑料热变形温度（HDT）耦合校核：`process_profiles` 可选补充 `hdt_temp_c`（如光敏树脂 9000R `46.0 °C`），当 `T_shell_outer > min(max_touch_surface_temp_c, hdt_temp_c)` 时判 `D02 = fail`。
-   - 新增 CLI 子命令 `mecheda explore` 与第 8 个 MCP 工具 `mecheda_explore_pareto`：遍历 `4 工艺 × 目标档位 × 可行定位基准`，输出 `pareto_report.json`（含 `candidates`、`veto_log` 确定性否决死因与修正建议、`pareto_front_ids` 四维非支配解集：`[outer_volume_mm3, max_t_junction_c, G0_selected_mm, relative_cost_index]`）。
+   - 新增塑料热变形温度（HDT）耦合校核：`process_profiles` 可选补充 `hdt_temp_c`（如光敏树脂 9000R `46.0 °C`）与 `relative_cost_index`，当 `T_shell_outer > min(max_touch_surface_temp_c, hdt_temp_c)` 时判 `D02 = fail`。
+   - 新增 CLI 子命令 `mecheda explore [--verify-cad]` 与第 8 个 MCP 工具 `mecheda_explore_pareto`：遍历 `4 工艺 × 目标档位 × 可行定位基准`，输出 `pareto_report.json`：
+     - `schema_version`: `"1.0.0"`；
+     - `evaluation_stage`: 默认快速解析筛选为 `"analytical_solver_screening"`；开启 `--verify-cad`（`verify_cad=True`）时对每个求解通过的候选真机执行 B-rep 建模与 29 条规则实测（含 `_measure_min_sidewall_draft_deg` 实测拔模角、`C03` 布尔干涉、`A17` 2-流形水密、`E09` 三方自洽），标记为 `"cad_brep_verified"`；
+     - `objectives_schema`: 四维最小化目标 `["outer_volume_mm3", "max_t_junction_c", "G0_selected_mm", "relative_cost_index"]`；
+     - `summary`、`candidates`、`veto_log`（含 `candidate_id`、`process`、`goal`、`datum_mode`、`veto_rule_ids`、`reason`、`recommended_fix`）、`pareto_front_ids`（四维非支配解集）；
+     - `recommended_candidate_id`：在 `pareto_front_ids` 内按四维 Min-Max 等权归一化得分 $\sum_{k=1}^{4} \frac{f_k - f_k^{\min}}{f_k^{\max} - f_k^{\min}}$（分母为 0 时记 0）取最小值的均衡推荐方案。
 
 3. **Level 1 精细化几何反向回写契约（`src/eda/writeback.py`）**
-   - 在保留主限高区 `MECHEDA_L1_ENVELOPE`（+ `RULE` + `RULE_SELECTOR`）的基础上，Level 1 回写自动追加：
-     - **螺丝柱压接禁布环（`MECHEDA_BOSS_KO_<hole_id>`）**：以安装孔为中心、半径 `upper_od_mm / 2 + 0.80 mm`（对齐 `B02`）的正八边形/多边形 `REGION`（`layerId: 1`, `regionType: "PROHIBIT"`, `prohibitType: ["COMPONENT"]`；写入前若检测到已有合法贴边连接器或原板器件落入该环，则自动降级为局部限高 `CONSTRAINT` 或记录提示，确保不引入误报 DRC 违规）；
-     - **导热凸台耦合区标记（`MECHEDA_PEDESTAL_<designator>`）**：标记上壳导热凸台正下方区域限高约束。
+   - 在保留全局主限高区 `MECHEDA_L1_ENVELOPE`（+ `RULE` + `RULE_SELECTOR`）的基础上，Level 1 回写自动追加：
+     - **螺丝柱压接禁布环（`MECHEDA_BOSS_KO_<hole_id>`）**：以安装孔为中心、半径 `upper_od_mm / 2 + 0.80 mm`（对齐 `B02`）的正八边形 `REGION`（`layerId: 1`, `regionType: "PROHIBIT"`, `prohibitType: ["COMPONENT"]`；写入前若 Shapely 检测到原板顶面器件落入该环，自动降级为 `regionType: "CONSTRAINT"` 提示区，确保回写后原生 DRC 零误报）；
+     - **导热凸台局部限高约束区（`MECHEDA_PED_<designator>`）**：写入凸台正下方矩形 `REGION`（`regionType: "CONSTRAINT"`），并同步绑定独立数值限高 `RULE`（`["RULE","HEIGHT","MECHEDA_PED_H_<designator>"]`，`maxHeight = bottom_z_mm - board_thickness_mm` 换算为内部 `mil`）与 `RULE_SELECTOR`（`MECHEDA_PED_SEL_<designator>`），使凸台下方具备真实独立的原生 DRC 高度门禁。
