@@ -35,7 +35,7 @@
     {
       "step": "extract",
       "ok": true,
-      "elapsed_s": 0.013,
+      "elapsed_s": 0.008,
       "note": "板框 52.00×36.00 mm，7 器件，4 安装孔，1 连接器"
     },
     {
@@ -53,21 +53,25 @@
     {
       "step": "build-cad",
       "ok": true,
-      "elapsed_s": 1.597,
+      "elapsed_s": 1.855,
       "note": "生成 6 个独立 CAD 工件（单件 STL + 装配 STEP）"
     },
     {
       "step": "verify",
       "ok": true,
-      "elapsed_s": 0.66,
+      "elapsed_s": 0.626,
       "note": "status=passed，C03=0.000000 mm³，E09 max_diff=0.0000 mm，fail=0"
     },
     {
       "step": "writeback(L1)",
       "ok": true,
-      "elapsed_s": 49.575,
+      "elapsed_s": 49.078,
       "note": "status=committed，format validate error=0，无头 DRC 0 → 0，已生成 .bak 备份"
     }
   ],
-  "generated_at": "2026-12-13T09:57:17.400574+00:00"
+  "generated_at": "2026-12-13T10:10:40.090162+00:00",
+  "svg_drawings": [
+    "enclosure_orthographic_section.svg",
+    "tolerance_and_pareto.svg"
+  ]
 }

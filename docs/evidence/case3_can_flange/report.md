@@ -3,7 +3,7 @@
 > **案例编号**：`case3_can_flange`  
 > **总验收结论**：通过 (`passed`)  
 > **工艺 / 目标**：`3d_print_nylon` / `flange_mount`（基准模式：`screw_clearance_hole`）  
-> **工具版本**：`mecheda-sync 0.1.0` | 生成时间：`2026-12-13T09:59:03.370539+00:00`
+> **工具版本**：`mecheda-sync 0.1.0` | 生成时间：`2026-12-13T10:12:43.845175+00:00`
 
 面向车载 CAN 控制节点（75×50 mm，搭载 NXP TJA1050T/CM + ST L7805CD2T-TR），采用 SLS 尼龙 PA12-HP（HDT 175°C）生成带外延安装法兰（flange_mount）的抗振壳体，并在已布线板上经授权（--allow-ripup）执行 Level 2 接口重排（将南侧诊断口 J2 沿 X 轴平移 +3.0 mm 并安全拆除局部扇出线），全链路验证零干涉与备份可追溯。
 
@@ -11,12 +11,12 @@
 
 | # | 步骤 | 结果 | 耗时 (s) | 关键输出说明 |
 | :--- | :--- | :---: | :---: | :--- |
-| 1 | `extract` | PASS | 0.01 | 板框 75.00×50.00 mm，6 器件，4 安装孔，2 连接器 |
-| 2 | `solve_baseline(3d_print_nylon/standard)` | PASS | 0.01 | 基线外廓 79.50×54.50×17.60 mm (体积 76256.4 mm³) |
-| 3 | `solve(3d_print_nylon/flange_mount)` | PASS | 0.00 | 外廓 79.50×54.50×17.60 mm，C01 WC=0.825 / RSS=0.657 mm |
-| 4 | `build-cad` | PASS | 1.89 | 生成 6 个独立 CAD 工件（单件 STL + 装配 STEP） |
-| 5 | `verify` | PASS | 0.85 | status=passed，C03=0.000000 mm³，E09 max_diff=0.0000 mm，fail=0 |
-| 6 | `writeback(L2)` | PASS | 47.42 | status=committed，format validate error=0，无头 DRC 0 → 0，已生成 .bak 备份，迁移器件 1 个 |
+| 1 | `extract` | PASS | 0.02 | 板框 75.00×50.00 mm，6 器件，4 安装孔，2 连接器 |
+| 2 | `solve_baseline(3d_print_nylon/standard)` | PASS | 0.02 | 基线外廓 79.50×54.50×17.60 mm (体积 76256.4 mm³) |
+| 3 | `solve(3d_print_nylon/flange_mount)` | PASS | 0.02 | 外廓 79.50×54.50×17.60 mm，C01 WC=0.825 / RSS=0.657 mm |
+| 4 | `build-cad` | PASS | 4.91 | 生成 6 个独立 CAD 工件（单件 STL + 装配 STEP） |
+| 5 | `verify` | PASS | 2.30 | status=passed，C03=0.000000 mm³，E09 max_diff=0.0000 mm，fail=0 |
+| 6 | `writeback(L2)` | PASS | 49.98 | status=committed，format validate error=0，无头 DRC 0 → 0，已生成 .bak 备份，迁移器件 1 个 |
 
 ## 二、 核心硬性验收指标
 
@@ -55,6 +55,17 @@
 
 - 外延宽度：`10.00 mm` | 法兰长度：`16.00 mm` | 法兰厚度：`2.50 mm` | 固定孔径：`3.40 mm`
 
+## 工程制图与量化可视化（自动生成矢量 SVG）
+
+### 外壳俯视图与 Z 向中心剖面图（Section A-A）
+
+![外壳俯视图与Z向中心剖面图](./assets/enclosure_orthographic_section.svg)
+
+### `C01` 公差堆叠瀑布图与多工艺 Pareto 前沿
+
+![C01公差堆叠与多工艺Pareto前沿](./assets/tolerance_and_pareto.svg)
+
+
 ## 五、 多工艺候选横评与 AI 否决修正台账
 
 
@@ -91,11 +102,11 @@
 
 | 产出文件 | SHA-256（前 16 位） | 说明 |
 | :--- | :---: | :--- |
-| `assembly_check.step` | `7d79deb197bc0c05...` | B-rep 体积 `31169.76 mm³` |
-| `lower_shell.step` | `d1f4e22f530281c6...` | B-rep 体积 `10102.73 mm³` |
+| `assembly_check.step` | `1acfff0dfab52982...` | B-rep 体积 `31169.76 mm³` |
+| `lower_shell.step` | `dcef2cb1c21f1501...` | B-rep 体积 `10102.73 mm³` |
 | `lower_shell.stl` | `0f206f9f5a32e50e...` | B-rep 体积 `10102.73 mm³`（单实体 `1`） |
-| `pcb_assembly.step` | `1e5dd26bc00632ff...` | B-rep 体积 `7879.83 mm³` |
-| `upper_shell.step` | `e782f1c2175719c7...` | B-rep 体积 `13187.19 mm³` |
+| `pcb_assembly.step` | `c018eaecc4b7a079...` | B-rep 体积 `7879.83 mm³` |
+| `upper_shell.step` | `d074812cf901fdfa...` | B-rep 体积 `13187.19 mm³` |
 | `upper_shell.stl` | `c1b325c1f836e5ce...` | B-rep 体积 `13187.19 mm³`（单实体 `1`） |
 
 ## 七、 一键复现命令

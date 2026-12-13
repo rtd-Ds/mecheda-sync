@@ -6,7 +6,7 @@
 
 ## 一、 当前状态总览
 
-- **当前阶段**：**阶段 2 · P9.1 与 P9.2 已完成并分步 Commit（下一最高优先：`P9.3` 三大公开案例真板 `.eprj3` 重铸 + 真机 `lceda-pro` DRC `committed` + `--live-cli` STEP 衔接 → `P9.4` 自动 SVG 工程图与 README 视觉收口）**
+- **当前阶段**：**阶段 2 · P9.1–P9.4 全量深度打磨已完成并分步 Commit（下一最高优先：进入 `P8` 最终收官——放入 SolidWorks 导热凸台剖面 `0.00 mm³` 干涉截图与嘉立创 EDA 禁布环实拍截图至 `docs/assets/`、绑定 GitHub 公开仓推送并录制演示视频）**
 - **最近更新时间**：2026-12-13
 - **已完成事项**：
   - [x] 立项申报书定稿并通过赛事官方立项审核（2026-12-07 12:26:39）
@@ -39,9 +39,9 @@
 | **P7** | **【已完成】三大独立工程案例 + 异常拦截证据集 + MCP Server**：落地 `mecheda run-case` 一键运行器与验收报告生成、3 个独立可复现案例（`compact -25.66%` / `cnc_alu` 2× 热耦合 / `3d_print_nylon` 法兰与 Level 2 重排，均 `C03=0.000000 mm³`、`E09=0.0001 mm`、`fail=0`）、14 条异常/降级语料（覆盖全部 8 类 `ERR_*` + 2 类 `WARN_*`）及 7 工具 stdio `MCPServer`（`mecheda-mcp`），`pytest` **52/52 全绿** + 真实 stdio 子进程冒烟通过 | `Neon (Medium)` + `Claude Sonnet 5.5`（交叉 Review） | `@docs/00_proposal.md` `@docs/01_interfaces_and_rules.md` | **已完成** |
 | **P9.1** | **【已完成】3D 外壳工业级几何精修**：向后兼容扩展 `shell_spec.schema.json`；补齐 `cnc_alu` 导热垫内顶凸台 + 外顶盲槽鳍片（实测凸台底面 Z 精确贴合 `comp_top_z + tim_compressed`）、毛坯期顶/底外缘圆角/CNC 倒角、构造式开孔 45° 引导喇叭口 + 插头避让沉台、止口外腰线局部加厚、45° 三角斜肋加强筋（含近壁桥接）及 `board_edge_slot` 夹板卡槽，`pytest` 55/55 全绿并单独 Commit（`1173455`） | `Gemini 4 Neon (Medium)` | `@docs/05_polish_execution_plan.md` `@docs/01_interfaces_and_rules.md` | **已完成** |
 | **P9.2** | **【已完成】动态热模型 + Pareto 多方案权衡器 + Level 1 精细禁布回写**：动态外壳表面积 + 树脂 HDT 校核 + 案例 2 升级真实 `3.5W` 负载跨工艺对比；新增 `mecheda explore` 与第 8 个 MCP 工具 `mecheda_explore_pareto`（输出 AI 否决修正台账 + 4 维 Pareto 前沿并嵌入 `report.md`）；Level 1 回写增加螺丝柱防压碎禁布环（含防误报自动降级）与导热凸台标记，全量 `pytest` 与 8 工具 stdio MCP 冒烟全绿 | `Gemini 4 Neon (Medium)` | `@docs/05_polish_execution_plan.md` `@docs/01_interfaces_and_rules.md` | **已完成** |
-| **P9.3（当前最高优先）** | **三大公开案例真板 `.eprj3` 重铸 + `--live-cli` 真机 STEP 衔接**：用带完整 `FOOTPRINT/DEVICE/PAD/NET` 的真实多文档 `.eprj3` 替换 12 行 Mock，真机 `lceda-pro` 跑通 `drc_before=0 -> drc_after=0` 刷新证据为 `committed`；新增可选 `--live-cli` 真机 STEP 提取与精细 PCBA 装配 | `Gemini 4 Neon (Medium)` | `@docs/05_polish_execution_plan.md` `@docs/03_eprj3_probe_notes.md` | **待执行** |
-| **P9.4** | **自动 SVG 矢量工程图 + README 门面视觉升级**：`run-case` 自动生成带尺寸标注的外壳俯视/剖面 SVG（清晰展示止口、螺丝柱与导热凸台压紧导热垫）及公差/Pareto 对比 SVG 嵌入 `report.md` 与 `README.md` | `Gemini 4 Neon (Medium)` | `@docs/05_polish_execution_plan.md` `@README.md` | **待执行** |
-| **P8（最终收官）** | **SW/EDA 实拍背书 + GitHub 公开仓推送与演示视频**：放入 SolidWorks 导热凸台剖面 `0.00 mm³` 干涉截图与嘉立创 EDA 禁布环截图、推送 GitHub 公开仓并录制演示视频 | 人工 + `Gemini 4 Hydrogen (Medium)` | `@README.md` | P8.1 已完成，余项待 P9 后收口 |
+| **P9.3** | **【已完成】三大公开案例真板 `.eprj3` 重铸 + `--live-cli` 真机 STEP 衔接**：通过 `scripts/build_authentic_case_projects.py` 重铸 `examples/case1~3` 为完整多文档 `.eprj3`（`SYMBOL/FOOTPRINT/DEVICE/PCB`、`LAYER_PHYS` 1.6mm 叠层、真实 SMD/THT `PAD`、2 层零冲突布线与丝印），真机 `lceda-pro 4.1.126` 实测 `format validate error=0` 且无头 DRC `0 → 0` 刷新证据为 `committed`；新增 `--live-cli --export-step` 与 `--pcba-step` 真机 STEP 提取与对齐装配接口（Commit `da806b8`） | `Gemini 4 Neon (High)` | `@docs/05_polish_execution_plan.md` `@docs/03_eprj3_probe_notes.md` | **已完成** |
+| **P9.4** | **【已完成】自动 SVG 矢量工程图 + README 门面视觉升级**：新增纯 Python 确定性矢量制图引擎 `src/cad/svg_drawing.py`，每次 `run-case` 自动生成并嵌入 `enclosure_orthographic_section.svg`（含尺寸标注、止口、螺丝柱 45° 斜肋、案例 2 导热凸台压紧蓝色导热垫与盲槽鳍片）及 `tolerance_and_pareto.svg`（`C01` 公差瀑布 + 4 维 Pareto 散点图），全面升级 `README.md` 门面与 Mermaid 架构图，全量 `pytest` 69 项（68 离线 + 1 live_cli）全绿 | `Gemini 4 Neon (High)` | `@docs/05_polish_execution_plan.md` `@README.md` | **已完成** |
+| **P8（当前最高优先·最终收官）** | **SW/EDA 实拍背书 + GitHub 公开仓推送与演示视频**：放入 SolidWorks 导热凸台剖面 `0.00 mm³` 干涉截图与嘉立创 EDA 禁布环截图至 `docs/assets/`、推送 GitHub 公开仓并录制演示视频 | 人工 + `Gemini 4 Hydrogen (Medium)` | `@README.md` | P8.1 已完成，余项待人工收口 |
 
 ---
 
@@ -277,3 +277,15 @@
 - **遗留问题 / 风险**：
   - 实机验证 `rs485-3v3` 时亦再次印证：离线估算高度（`estimated = 3.0~6.0 mm`）低于云端真实 3D 模型高度时，原生 `MECHEDA_L1_HEIGHT` 会忠实报 `MaxHeight Error`——这正由下一阶段 `P9.3` 的真板 `Height` 属性固化与 `--live-cli` STEP 高度提取根治。
 - **下一窗口建议**：切换至 **`Gemini 4 Neon (Medium)`** 引用 `@AGENTS.md` `@docs/02_handoff_board.md` `@docs/05_polish_execution_plan.md` `@docs/03_eprj3_probe_notes.md` 直接推进 **窗口 B（`P9.3` 三大公开案例真板 `.eprj3` 重铸 + 真机 `lceda-pro` DRC `committed` + `--live-cli` STEP 衔接 → `P9.4` 自动 SVG 工程图与 README 视觉收口）**。
+
+### [2026-12-13 18:13] P9.3 真板 `.eprj3` 重铸/真机 DRC `committed`/`--live-cli` STEP + P9.4 自动 SVG 工程图与 README 升级完成
+- **使用模型**：Gemini 4 Neon (High)
+- **修改文件**：
+  - **P9.3（Commit `da806b8`）**：`scripts/build_authentic_case_projects.py`（新建）、`examples/case{1_compact_mcu,2_power_thermal,3_can_flange}/project/**`、`src/eda/{lceda_cli,epcb2_parser,__init__}.py`、`src/cad/enclosure_builder.py`、`src/{cli,runner}.py`、`src/mcp/server.py`、`pyproject.toml`、`docs/evidence/case{1,2,3}_*/{report.md,case_summary.json}`、`tests/{test_authentic_and_live_cli,test_error_corpus,test_mcp_server}.py`
+  - **P9.4**：`src/cad/{svg_drawing,__init__}.py`、`src/runner.py`、`docs/evidence/case{1_compact_mcu,2_power_thermal,3_can_flange}/{report.md,case_summary.json,assets/*.svg}`、`README.md`、`tests/test_svg_drawing.py`（新建）、`docs/02_handoff_board.md`
+- **完成内容**：
+  - **P9.3**：编写 `scripts/build_authentic_case_projects.py`（内置 Shapely 2D 间距预检）将三大公开案例重铸为 469–522 行真实多文档 `.epcb2`（完整内嵌 `SYMBOL`/`FOOTPRINT`/`DEVICE`/`PCB`、1.600 mm 物理叠层、真实 SMD/THT 焊盘、立创 C 编号与实测高度、丝印及 2 层零冲突布线）；真机 `lceda-pro 4.1.126` 实测全部 3 个案例 `format validate --lenient error=0` 且 `run-case` 无头 DRC **`0 → 0`**，刷新 `docs/evidence/case1~3/report.md` 全为实机 `committed`；新增可选 `mecheda extract --live-cli --export-step`（实测 Case 1 真机导出 STEP 并走通 `["epcb2_disk","cli_api","step_ocp"]`，0 警告）与 `mecheda build-cad --pcba-step` 对齐装配接口，66 项离线 + 1 项 `live_cli` 全绿并单独提交；
+  - **P9.4**：实现零重型依赖的纯 Python 确定性矢量制图器 `src/cad/svg_drawing.py`，接入 `run-case` 自动产出并镜像 `enclosure_orthographic_section.svg`（带 ISO 尺寸标注俯视图 + Z 向 Section A-A 剖面，清晰呈现外腰线止口、螺丝柱与 45° 斜肋、开孔喇叭口、案例 2 CNC 导热凸台压紧蓝色 25% 压缩率 TIM 导热垫及 10 槽盲槽鳍片）与 `tolerance_and_pareto.svg`（`C01` WC vs RSS 瀑布图 + 4 维 Pareto 否决/前沿散点图）；重跑真机 `run-case` 将 SVG 与实机 `committed` 证据一并嵌入三大案例 `report.md`，全面升级 `README.md` 视觉门面（定位徽标、Mermaid 双向架构图、内嵌案例 SVG 预览、8 工具 MCP 交互范例与 `docs/assets/` 实拍挂载位）；全量 `pytest` **68 passed（离线）+ 1 passed（live_cli）**全绿。
+- **遗留问题 / 风险**：
+  - 全部代码、真机 DRC 证据、SVG 工程图与测试基线均已完成；仅余人工实拍截图（SolidWorks 案例 2 导热凸台剖面 `0.00 mm³` 干涉图 + 嘉立创 EDA 客户端螺丝柱禁布环图）、GitHub 公开仓 `git remote add origin && git push` 及 3 分钟演示视频录制。
+- **下一窗口建议**：用 **`Gemini 4 Hydrogen (Medium)`** 协助整理最终 **P8 收官**（嵌入 `docs/assets/` 实拍截图、校验 GitHub 公开仓渲染效果并编写 3 分钟演示视频逐镜脚本）。

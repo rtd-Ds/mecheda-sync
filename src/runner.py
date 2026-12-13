@@ -12,7 +12,7 @@ from typing import Any
 import yaml
 
 from mecheda import __version__
-from mecheda.cad import build_enclosure_cad, verify_build_artifacts
+from mecheda.cad import build_enclosure_cad, generate_case_svg_drawings, verify_build_artifacts
 from mecheda.eda import extract_board_features, writeback_project
 from mecheda.errors import ErrorCode, MechEDAError
 from mecheda.solver import (
@@ -66,6 +66,7 @@ def _render_evidence_markdown(
     writeback_res: dict[str, Any] | None,
     summary: dict[str, Any],
     pareto_report: dict[str, Any] | None = None,
+    svg_assets: dict[str, str] | None = None,
 ) -> str:
     case_id = manifest_cfg["case_id"]
     title = manifest_cfg["title"]
@@ -222,6 +223,33 @@ def _render_evidence_markdown(
                 f"- 外延宽度：`{float(flange.get('ear_width_mm', 0.0)):.2f} mm` | 法兰长度：`{float(flange.get('ear_length_mm', 0.0)):.2f} mm` | 法兰厚度：`{float(flange.get('ear_thickness_mm', 0.0)):.2f} mm` | 固定孔径：`{float(flange.get('hole_diameter_mm', 0.0)):.2f} mm`",
             ]
         )
+
+    if svg_assets:
+        lines.extend(
+            [
+                "",
+                "## 工程制图与量化可视化（自动生成矢量 SVG）",
+                "",
+            ]
+        )
+        if "enclosure_orthographic_section.svg" in svg_assets:
+            lines.extend(
+                [
+                    "### 外壳俯视图与 Z 向中心剖面图（Section A-A）",
+                    "",
+                    f"![外壳俯视图与Z向中心剖面图]({svg_assets['enclosure_orthographic_section.svg']})",
+                    "",
+                ]
+            )
+        if "tolerance_and_pareto.svg" in svg_assets:
+            lines.extend(
+                [
+                    "### `C01` 公差堆叠瀑布图与多工艺 Pareto 前沿",
+                    "",
+                    f"![C01公差堆叠与多工艺Pareto前沿]({svg_assets['tolerance_and_pareto.svg']})",
+                    "",
+                ]
+            )
 
     if pareto_report is not None:
         lines.extend(["", "## 五、 多工艺候选横评与 AI 否决修正台账", ""])
@@ -503,6 +531,20 @@ def run_engineering_case(
     )
     _write_json_atomic(out_root / "pareto_report.json", pareto_report)
 
+    # Step 5c: Auto-generate deterministic vector engineering drawings (SVG)
+    assets_dir = out_root / "assets"
+    generated_svgs = generate_case_svg_drawings(
+        board_features,
+        shell_spec,
+        pareto_report,
+        assets_dir,
+        report=report,
+        case_id=cfg["case_id"],
+        title=cfg["title"],
+    )
+    svg_rel_map = {name: f"./assets/{name}" for name in sorted(generated_svgs.keys())}
+    summary["svg_drawings"] = sorted(generated_svgs.keys())
+
     report_md = _render_evidence_markdown(
         cfg,
         steps,
@@ -514,6 +556,7 @@ def run_engineering_case(
         writeback_res,
         summary,
         pareto_report=pareto_report,
+        svg_assets=svg_rel_map,
     )
     _write_json_atomic(out_root / "case_summary.json", summary)
     (out_root / "report.md").write_text(report_md, encoding="utf-8")
@@ -521,6 +564,10 @@ def run_engineering_case(
     if evidence_dir is not None:
         ev_root = Path(evidence_dir)
         ev_root.mkdir(parents=True, exist_ok=True)
+        ev_assets = ev_root / "assets"
+        ev_assets.mkdir(parents=True, exist_ok=True)
+        for name, src_svg in generated_svgs.items():
+            shutil.copy2(src_svg, ev_assets / name)
         (ev_root / "report.md").write_text(report_md, encoding="utf-8")
         _write_json_atomic(ev_root / "case_summary.json", summary)
 
