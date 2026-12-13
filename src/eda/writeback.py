@@ -13,10 +13,13 @@ Enforces docs/01_interfaces_and_rules.md Section 2 & SKILL.md Section 4.1:
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from shapely.geometry import Polygon as ShapelyPolygon, box as shapely_box
 
 from mecheda.eda.epcb2_parser import MIL_TO_MM, extract_board_features, parse_epcb2_documents, resolve_epcb2_path
 from mecheda.eda.lceda_cli import format_validate_file, run_headless_drc
@@ -186,6 +189,131 @@ def writeback_project(
         {"action": "bind_height_rule_selector", "type": "RULE_SELECTOR", "id": selector_id, "ticket": next_ticket}
     )
     next_ticket += 1
+
+    # 1b. Level 1 Screw Boss anti-crush keepout rings (MECHEDA_BOSS_KO_<hole_id>)
+    shift_x, shift_y = shell_spec["cad_origin_policy"]["pcb_center_shift_mm"]
+    comp_boxes_top = [
+        shapely_box(
+            float(c["bbox_2d_mm"]["xmin"]),
+            float(c["bbox_2d_mm"]["ymin"]),
+            float(c["bbox_2d_mm"]["xmax"]),
+            float(c["bbox_2d_mm"]["ymax"]),
+        )
+        for c in features.get("components", [])
+        if c.get("side", "top") == "top"
+    ]
+    board_clip = shapely_box(0.2, 0.2, max(0.4, bw - 0.2), max(0.4, bh - 0.2))
+
+    for boss in shell_spec.get("fastening", {}).get("screw_bosses", []):
+        hole_id = str(boss["hole_id"])
+        bx_mm = float(boss["center_cad_mm"][0]) - float(shift_x)
+        by_mm = float(boss["center_cad_mm"][1]) - float(shift_y)
+        r_ko = float(boss["upper_od_mm"]) / 2.0 + 0.80
+
+        oct_pts = [
+            (
+                bx_mm + r_ko * math.cos(2.0 * math.pi * i / 8.0),
+                by_mm + r_ko * math.sin(2.0 * math.pi * i / 8.0),
+            )
+            for i in range(8)
+        ]
+        ko_poly = ShapelyPolygon(oct_pts).intersection(board_clip)
+        if ko_poly.is_empty or not hasattr(ko_poly, "exterior"):
+            continue
+        coords_mm = list(ko_poly.exterior.coords)
+        if len(coords_mm) < 4:
+            continue
+
+        # Zero-false-positive DRC check: downgrade to CONSTRAINT hint if an existing component overlaps
+        has_overlap = any(ko_poly.intersects(cb) for cb in comp_boxes_top)
+        reg_type = "CONSTRAINT" if has_overlap else "PROHIBIT"
+        prohibit = [] if has_overlap else ["COMPONENT"]
+        reg_name = f"MechEDA_BossHint_{hole_id}" if has_overlap else f"MechEDA_BossKO_{hole_id}"
+        boss_reg_id = f"MECHEDA_BOSS_KO_{hole_id}"
+
+        path_mil: list[Any] = [
+            round((coords_mm[0][0] - ox) * MM_TO_MIL, 2),
+            round((coords_mm[0][1] - oy) * MM_TO_MIL, 2),
+            "L",
+        ]
+        for px_m, py_m in coords_mm[1:]:
+            path_mil.append(round((px_m - ox) * MM_TO_MIL, 2))
+            path_mil.append(round((py_m - oy) * MM_TO_MIL, 2))
+
+        _add_record(
+            {"type": "REGION", "id": boss_reg_id, "ticket": next_ticket},
+            {
+                "layerId": 1,
+                "groupId": 0,
+                "locked": False,
+                "width": 10,
+                "regionType": reg_type,
+                "name": reg_name,
+                "prohibitType": prohibit,
+                "path": path_mil,
+            },
+        )
+        changed_objects.append(
+            {
+                "action": "upsert_boss_keepout_region",
+                "type": "REGION",
+                "id": boss_reg_id,
+                "hole_id": hole_id,
+                "region_type": reg_type,
+                "radius_mm": round(r_ko, 3),
+                "downgraded_due_to_existing_component": has_overlap,
+                "ticket": next_ticket,
+            }
+        )
+        next_ticket += 1
+
+    # 1c. Level 1 Thermal pedestal pad zone markers (MECHEDA_PED_<designator>)
+    th_sol = shell_spec.get("thermal_solution") or {}
+    for ped in th_sol.get("pedestals") or []:
+        des = str(ped["designator"])
+        px_mm = float(ped["center_cad_mm"][0]) - float(shift_x)
+        py_mm = float(ped["center_cad_mm"][1]) - float(shift_y)
+        hw = float(ped["width_mm"]) / 2.0
+        hl = float(ped["length_mm"]) / 2.0
+        ped_poly = shapely_box(px_mm - hw, py_mm - hl, px_mm + hw, py_mm + hl).intersection(board_clip)
+        if ped_poly.is_empty or not hasattr(ped_poly, "exterior"):
+            continue
+        pcoords = list(ped_poly.exterior.coords)
+        if len(pcoords) < 4:
+            continue
+        ped_path: list[Any] = [
+            round((pcoords[0][0] - ox) * MM_TO_MIL, 2),
+            round((pcoords[0][1] - oy) * MM_TO_MIL, 2),
+            "L",
+        ]
+        for px_m, py_m in pcoords[1:]:
+            ped_path.append(round((px_m - ox) * MM_TO_MIL, 2))
+            ped_path.append(round((py_m - oy) * MM_TO_MIL, 2))
+
+        ped_reg_id = f"MECHEDA_PED_{des}"
+        _add_record(
+            {"type": "REGION", "id": ped_reg_id, "ticket": next_ticket},
+            {
+                "layerId": 1,
+                "groupId": 0,
+                "locked": False,
+                "width": 10,
+                "regionType": "CONSTRAINT",
+                "name": f"MechEDA_ThermalPad_{des}",
+                "prohibitType": [],
+                "path": ped_path,
+            },
+        )
+        changed_objects.append(
+            {
+                "action": "upsert_thermal_pedestal_region",
+                "type": "REGION",
+                "id": ped_reg_id,
+                "designator": des,
+                "ticket": next_ticket,
+            }
+        )
+        next_ticket += 1
 
     # 2. Level 2 real component relocation + local fanout rip-up (when authorized)
     if level == 2 and component_moves:

@@ -70,7 +70,7 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 
 ## 2. 确定性流水线操作与参数归属（CLI ↔ MCP 映射）
 
-> **实现进度声明**：当前处于 **P7（三大工程案例 + 异常拦截证据集 + MCP Server 已落地）**。`extract / solve / build-cad / verify / writeback / doctor / run-case` 离线 CLI 与 7 个标准 MCP 工具（`src/mcp/server.py`，基于官方 MCP Python SDK 2.x `MCPServer`，stdio 传输）均已实现并通过自动化测试。
+> **实现进度声明**：当前处于 **P9.2（工业级 3D 精修 + 动态热模型 + Pareto 多方案探索器 + Level 1 精细禁布回写已落地）**。`extract / solve / explore / build-cad / verify / writeback / doctor / run-case` 离线 CLI 与 **8 个**标准 MCP 工具（`src/mcp/server.py`，基于官方 MCP Python SDK 2.x `MCPServer`，stdio 传输）均已实现并通过自动化测试。
 >
 > **启动 MCP Server**：`mecheda-mcp`（或 `mecheda mcp` / `python -m mecheda.mcp.server`）。宿主配置示例见 [`docs/mcp_config.example.json`](docs/mcp_config.example.json)。
 >
@@ -85,6 +85,7 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 | 5. 回写 | `mecheda writeback <proj.eprj3> shell_spec.json --level <1\|2> [--allow-ripup] [--moves <json>] [--skip-cli-verify] [--json]` | `mecheda_writeback` | 校验 `shell_spec` 与工程血缘一致 → 非破坏性备份（首次 `.bak`、后续带时间戳）→ Level 1 写 `REGION` + 数值 `HEIGHT RULE` + `RULE_SELECTOR`，Level 2 执行器件迁移与局部拆线 → 校验 `format validate` + `drc_before/after` 差分（`--skip-cli-verify` 仅作离线盘面模式且状态标 `committed_unverified`） |
 | 0. 诊断 | `mecheda doctor [--json]` | `mecheda_doctor` | 检查 Python、build123d/OCP、`lceda-pro` 版本与就绪状态 |
 | 6. 一键案例 | `mecheda run-case examples/<case>/case.yaml --out-dir <dir> [--evidence-dir <dir>] [--skip-cli-verify] [--json]` | `mecheda_run_case` | 按 `case.yaml` 串联 1–5 全流程，输出 `report.md` 验收报告与 `case_summary.json` |
+| 7. 多方案探索 | `mecheda explore board_features.json --out pareto_report.json [--override case_override.yaml] [--markdown pareto.md] [--json]` | `mecheda_explore_pareto` | 遍历 4 工艺 × 目标档位，输出确定性 AI 否决修正台账（`veto_log`）与 4 维 Pareto 非支配前沿（体积/结温/公差/成本） |
 
 ---
 

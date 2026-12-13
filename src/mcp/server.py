@@ -15,7 +15,12 @@ from mecheda.cad import build_enclosure_cad, verify_build_artifacts
 from mecheda.eda import check_lceda_doctor, extract_board_features, writeback_project
 from mecheda.errors import MechEDAError
 from mecheda.runner import run_engineering_case
-from mecheda.solver import load_case_override, solve_enclosure
+from mecheda.solver import (
+    explore_pareto_candidates,
+    load_case_override,
+    render_pareto_markdown,
+    solve_enclosure,
+)
 from mecheda.solver.rules import load_json_strict, sha256_file
 
 
@@ -252,6 +257,50 @@ def create_mcp_server() -> MCPServer:
                 skip_cli_verify=skip_cli_verify,
             )
             return {"ok": True, "report_path": str(Path(out_dir) / "report.md"), **summary}
+        except MechEDAError as exc:
+            return _err_payload(exc)
+
+    @server.tool(
+        name="mecheda_explore_pareto",
+        description=(
+            "Explore all 4 manufacturing processes x design goals deterministically, returning "
+            "a 4D Pareto non-dominated frontier [volume, max_T_j, G0, cost_index] and structured veto_log."
+        ),
+    )
+    def mecheda_explore_pareto(
+        board_features_path: str,
+        out_path: str,
+        override_path: str | None = None,
+        markdown_path: str | None = None,
+        processes: list[str] | None = None,
+        goals: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            bf_p = Path(board_features_path)
+            bf = load_json_strict(bf_p)
+            ov = load_case_override(Path(override_path)) if override_path else None
+            pareto_rep = explore_pareto_candidates(
+                bf,
+                override=ov,
+                processes=processes,
+                goals=goals,
+                source_board_sha256=sha256_file(bf_p),
+            )
+            out = Path(out_path)
+            _write_json_atomic(out, pareto_rep)
+            if markdown_path:
+                md_p = Path(markdown_path)
+                md_p.parent.mkdir(parents=True, exist_ok=True)
+                md_p.write_text(render_pareto_markdown(pareto_rep), encoding="utf-8")
+            return {
+                "ok": True,
+                "out_path": str(out),
+                "markdown_path": markdown_path,
+                "summary": pareto_rep["summary"],
+                "pareto_front_ids": pareto_rep["pareto_front_ids"],
+                "recommended_candidate_id": pareto_rep["recommended_candidate_id"],
+                "veto_log": pareto_rep["veto_log"],
+            }
         except MechEDAError as exc:
             return _err_payload(exc)
 

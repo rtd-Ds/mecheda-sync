@@ -24,7 +24,8 @@ async def main() -> int:
             tools = await session.list_tools()
             names = sorted(t.name for t in tools.tools)
             print("stdio tools:", names)
-            assert len(names) == 7, names
+            assert len(names) == 8, names
+            assert "mecheda_explore_pareto" in names
     print("STDIO_MCP_OK")
     return 0
 

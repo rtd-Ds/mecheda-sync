@@ -356,6 +356,8 @@ def solve_thermal_network(
     profile = constraints["process_profiles"][process]
     k_shell = float(profile["thermal_conductivity_w_per_mk"])
     max_surface_c = float(profile["max_touch_surface_temp_c"])
+    hdt_c = profile.get("hdt_temp_c")
+    eff_max_surface_c = min(max_surface_c, float(hdt_c)) if hdt_c is not None else max_surface_c
 
     t_amb = _require_finite("ambient_temp_c", ambient_temp_c)
     t_shell = _require_positive("shell_thickness_mm", shell_thickness_mm)
@@ -368,7 +370,7 @@ def solve_thermal_network(
 
     solved_sources: list[dict[str, Any]] = []
     d01_pass = True
-    d02_pass = (t_shell_outer_common <= max_surface_c + FLOAT_ABS_TOL_MM) if sources else True
+    d02_pass = (t_shell_outer_common <= eff_max_surface_c + FLOAT_ABS_TOL_MM) if sources else True
 
     for src in sources:
         designator = str(src["designator"])
@@ -419,7 +421,8 @@ def solve_thermal_network(
         "sources": solved_sources,
         "d01_verdict": ("pass" if d01_pass else "fail") if solved_sources else "na",
         "d02_verdict": ("pass" if d02_pass else "fail") if solved_sources else "na",
-        "d02_threshold_c": max_surface_c,
+        "d02_threshold_c": eff_max_surface_c,
+        "hdt_temp_c": float(hdt_c) if hdt_c is not None else None,
         "d03_pad_check": pad_check,
     }
 

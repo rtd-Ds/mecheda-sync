@@ -4,6 +4,7 @@ description: "面向功率驱动模块（90×65 mm，搭载 ST L7805CD2T-TR D²P
 project: "project/power_thermal.eprj3"
 process: "cnc_alu"
 goal: "thermal_coupled"
+compare_baseline_process: "3d_print_resin"
 compare_baseline_goal: "standard"
 override: "case_override.yaml"
 envelope_box: false

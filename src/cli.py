@@ -15,7 +15,12 @@ from mecheda.cad import build_enclosure_cad, verify_build_artifacts
 from mecheda.eda import check_lceda_doctor, extract_board_features, writeback_project
 from mecheda.errors import ErrorCode, MechEDAError
 from mecheda.runner import run_engineering_case
-from mecheda.solver import load_case_override, solve_enclosure
+from mecheda.solver import (
+    explore_pareto_candidates,
+    load_case_override,
+    render_pareto_markdown,
+    solve_enclosure,
+)
 from mecheda.solver.rules import load_json_strict, sha256_file
 
 
@@ -104,6 +109,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc.add_argument("--evidence-dir", type=Path, default=None, help="Optional directory to mirror report.md and case_summary.json.")
     p_rc.add_argument("--skip-cli-verify", action="store_true", help="Skip live lceda-pro CLI verification during writeback.")
     p_rc.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    p_exp = subparsers.add_parser("explore", help="Explore multi-process Pareto frontier and deterministic veto log.")
+    p_exp.add_argument("board_features", type=Path, help="Input board_features.json path.")
+    p_exp.add_argument("--out", type=Path, required=True, help="Output pareto_report.json path.")
+    p_exp.add_argument("--override", type=Path, default=None, help="Optional case_override.yaml path.")
+    p_exp.add_argument("--markdown", type=Path, default=None, help="Optional Markdown summary report output path.")
+    p_exp.add_argument("--processes", type=str, default=None, help="Comma-separated process list (default: all 4).")
+    p_exp.add_argument("--goals", type=str, default=None, help="Comma-separated goal list (default: auto).")
+    p_exp.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
     subparsers.add_parser("mcp", help="Run the MechEDA-Sync stdio MCP Server for AI agents.")
 
@@ -288,6 +302,41 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"E09={summary['e09_max_diff_mm']:.4f} mm | report={args.out_dir / 'report.md'}",
             )
             return 0 if summary["overall_status"] != "failed" else 1
+
+        if args.command == "explore":
+            bf = load_json_strict(args.board_features)
+            ov = load_case_override(args.override)
+            procs = [p.strip() for p in args.processes.split(",") if p.strip()] if args.processes else None
+            goals = [g.strip() for g in args.goals.split(",") if g.strip()] if args.goals else None
+            pareto_rep = explore_pareto_candidates(
+                bf,
+                override=ov,
+                processes=procs,
+                goals=goals,
+                source_board_sha256=sha256_file(args.board_features),
+            )
+            _write_json_atomic(args.out, pareto_rep)
+            if args.markdown is not None:
+                args.markdown.parent.mkdir(parents=True, exist_ok=True)
+                args.markdown.write_text(render_pareto_markdown(pareto_rep), encoding="utf-8")
+            s = pareto_rep["summary"]
+            payload = {
+                "command": "explore",
+                "status": "ok",
+                "out": str(args.out),
+                "markdown": str(args.markdown) if args.markdown else None,
+                "summary": s,
+                "pareto_front_ids": pareto_rep["pareto_front_ids"],
+                "recommended_candidate_id": pareto_rep["recommended_candidate_id"],
+            }
+            _emit(
+                payload,
+                as_json,
+                f"Explored {s['total_candidates']} candidates -> feasible={s['feasible_count']}, "
+                f"vetoed={s['vetoed_count']}, pareto_front={pareto_rep['pareto_front_ids']}, "
+                f"recommended={pareto_rep['recommended_candidate_id']}.",
+            )
+            return 0
 
         if args.command == "mcp":
             from mecheda.mcp.server import main as mcp_main

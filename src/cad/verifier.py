@@ -721,12 +721,15 @@ def verify_build_artifacts(
                         _emit_rule(rid, "pass" if ok else "fail", worst_tj, worst_lim, worst_margin, f"Per-source T_j & T_case thermal check (min margin={worst_margin:.2f}C).")
                 elif rid == "D02":
                     t_surf = tsol.get("max_shell_surface_temp_c")
+                    touch_lim = float(profile["max_touch_surface_temp_c"])
+                    hdt_c = profile.get("hdt_temp_c")
+                    lim = min(touch_lim, float(hdt_c)) if hdt_c is not None else touch_lim
                     if t_surf is None:
-                        _emit_rule(rid, "undetermined", None, float(profile["max_touch_surface_temp_c"]), None, "max_shell_surface_temp_c missing from thermal_solution.")
+                        _emit_rule(rid, "undetermined", None, lim, None, "max_shell_surface_temp_c missing from thermal_solution.")
                     else:
-                        lim = float(profile["max_touch_surface_temp_c"])
                         ok = float(t_surf) <= lim + 1e-9
-                        _emit_rule(rid, "pass" if ok else "fail", float(t_surf), lim, lim - float(t_surf), f"Coupled outer shell temp={t_surf}C <= {lim}C.")
+                        hdt_note = f" (HDT={hdt_c}C, touch={touch_lim}C)" if hdt_c is not None else ""
+                        _emit_rule(rid, "pass" if ok else "fail", float(t_surf), lim, lim - float(t_surf), f"Coupled outer shell temp={t_surf}C vs limit {lim}C{hdt_note}.")
                 elif rid == "D03":
                     pcts = [float(s["pad_compression_pct"]) for s in srcs if s.get("pad_compression_pct") is not None]
                     v_w = tsol.get("vent_slot_width_mm")

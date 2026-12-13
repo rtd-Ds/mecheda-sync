@@ -34,6 +34,8 @@
       },
       "snap_fit_policy": "discouraged_prefer_screw_boss",
       "max_touch_surface_temp_c": 60.0,
+      "hdt_temp_c": 46.0,
+      "relative_cost_index": 1.0,
       "thermal_conductivity_w_per_mk": 0.20,
       "export_policy": {
         "require_separate_single_body_stl": true,
@@ -59,6 +61,8 @@
       },
       "snap_fit_policy": "allowed",
       "max_touch_surface_temp_c": 60.0,
+      "hdt_temp_c": 175.0,
+      "relative_cost_index": 1.8,
       "thermal_conductivity_w_per_mk": 0.25,
       "export_policy": {
         "require_separate_single_body_stl": true,
@@ -80,6 +84,8 @@
       "snap_fit_allowable_strain_pct": null,
       "snap_fit_policy": "forbidden_use_fasteners",
       "max_touch_surface_temp_c": 55.0,
+      "hdt_temp_c": 300.0,
+      "relative_cost_index": 4.2,
       "thermal_conductivity_w_per_mk": 167.0,
       "export_policy": {
         "require_separate_single_body_stl": false,
@@ -108,6 +114,8 @@
       },
       "snap_fit_policy": "allowed",
       "max_touch_surface_temp_c": 60.0,
+      "hdt_temp_c": 95.0,
+      "relative_cost_index": 1.5,
       "thermal_conductivity_w_per_mk": 0.20,
       "export_policy": {
         "require_separate_single_body_stl": false,

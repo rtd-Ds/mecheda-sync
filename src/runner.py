@@ -15,7 +15,12 @@ from mecheda import __version__
 from mecheda.cad import build_enclosure_cad, verify_build_artifacts
 from mecheda.eda import extract_board_features, writeback_project
 from mecheda.errors import ErrorCode, MechEDAError
-from mecheda.solver import load_case_override, solve_enclosure
+from mecheda.solver import (
+    explore_pareto_candidates,
+    load_case_override,
+    render_pareto_markdown,
+    solve_enclosure,
+)
 from mecheda.solver.rules import sha256_file
 
 
@@ -60,6 +65,7 @@ def _render_evidence_markdown(
     cad_manifest: dict[str, Any],
     writeback_res: dict[str, Any] | None,
     summary: dict[str, Any],
+    pareto_report: dict[str, Any] | None = None,
 ) -> str:
     case_id = manifest_cfg["case_id"]
     title = manifest_cfg["title"]
@@ -132,12 +138,14 @@ def _render_evidence_markdown(
         b_vol = float(b_enc["outer_volume_mm3"])
         t_vol = float(enc["outer_volume_mm3"])
         delta_pct = ((t_vol - b_vol) / b_vol) * 100.0 if b_vol > 0 else 0.0
+        b_label = f"{baseline_spec['process']}/{baseline_spec['goal']}"
+        t_label = f"{shell_spec['process']}/{shell_spec['goal']}"
         lines.extend(
             [
                 "",
                 "## 三、 方案对比（基线 vs 目标优化）",
                 "",
-                "| 指标 | 基线方案 (`" + baseline_spec["goal"] + "`) | 目标方案 (`" + shell_spec["goal"] + "`) | 变化量 |",
+                f"| 指标 | 基线方案 (`{b_label}`) | 目标方案 (`{t_label}`) | 变化量 |",
                 "| :--- | :---: | :---: | :---: |",
                 f"| 外廓尺寸 (mm) | `{b_enc['outer_width_mm']:.2f} × {b_enc['outer_length_mm']:.2f} × {b_enc['outer_height_mm']:.2f}` | `{enc['outer_width_mm']:.2f} × {enc['outer_length_mm']:.2f} × {enc['outer_height_mm']:.2f}` | — |",
                 f"| 外壳外包络体积 (mm³) | `{b_vol:.1f}` | `{t_vol:.1f}` | `{delta_pct:+.2f}%` |",
@@ -145,6 +153,21 @@ def _render_evidence_markdown(
                 f"| 顶部 Z 净距 (mm) | `{baseline_spec['clearances_mm']['top_z_mm']:.2f}` | `{shell_spec['clearances_mm']['top_z_mm']:.2f}` | `{shell_spec['clearances_mm']['top_z_mm'] - baseline_spec['clearances_mm']['top_z_mm']:+.2f} mm` |",
             ]
         )
+        b_th = baseline_spec.get("thermal_solution") or {}
+        if b_th.get("enabled") and thermal and thermal.get("enabled"):
+            b_srcs = b_th.get("sources") or []
+            t_srcs = thermal.get("sources") or []
+            if b_srcs and t_srcs:
+                b_tj = max(float(s["t_junction_est_c"]) for s in b_srcs)
+                t_tj = max(float(s["t_junction_est_c"]) for s in t_srcs)
+                b_tsurf = float(b_th.get("max_shell_surface_temp_c") or 25.0)
+                t_tsurf = float(thermal.get("max_shell_surface_temp_c") or 25.0)
+                lines.append(
+                    f"| 最高结温 `T_j` (°C) | `{b_tj:.2f}` (`D01={b_th.get('d01_verdict')}`) | `{t_tj:.2f}` (`D01={thermal.get('d01_verdict')}`) | `{t_tj - b_tj:+.2f} °C` |"
+                )
+                lines.append(
+                    f"| 共享壳壁温 `T_shell` (°C) | `{b_tsurf:.2f}` (`D02={b_th.get('d02_verdict')}`) | `{t_tsurf:.2f}` (`D02={thermal.get('d02_verdict')}`) | `{t_tsurf - b_tsurf:+.2f} °C` |"
+                )
 
     if thermal and thermal.get("enabled"):
         vent_cnt = int(thermal.get("vent_slot_count") or 0)
@@ -180,10 +203,18 @@ def _render_evidence_markdown(
             ]
         )
 
+    if pareto_report is not None:
+        lines.extend(["", "## 五、 多工艺候选横评与 AI 否决修正台账", ""])
+        # Strip leading H3 from render_pareto_markdown since we have H2 above
+        pm_lines = render_pareto_markdown(pareto_report).splitlines()
+        if pm_lines and pm_lines[0].startswith("### "):
+            pm_lines = pm_lines[1:]
+        lines.extend(pm_lines)
+
     lines.extend(
         [
             "",
-            "## 五、 交付文件与 SHA-256 血缘追踪",
+            "## 六、 交付文件与 SHA-256 血缘追踪",
             "",
             "| 产出文件 | SHA-256（前 16 位） | 说明 |",
             "| :--- | :---: | :--- |",
@@ -199,7 +230,7 @@ def _render_evidence_markdown(
     lines.extend(
         [
             "",
-            "## 六、 一键复现命令",
+            "## 七、 一键复现命令",
             "",
             "```bash",
             f"mecheda run-case examples/{case_id}/case.yaml --out-dir out/{case_id}",
@@ -231,6 +262,7 @@ def run_engineering_case(
     envelope_box = bool(cfg.get("envelope_box", False))
     process = str(cfg["process"])
     goal = str(cfg["goal"])
+    baseline_process = str(cfg.get("compare_baseline_process") or process)
     baseline_goal = cfg.get("compare_baseline_goal")
 
     steps: list[dict[str, Any]] = []
@@ -263,7 +295,7 @@ def run_engineering_case(
         t0 = time.perf_counter()
         baseline_spec = solve_enclosure(
             board_features,
-            process=process,
+            process=baseline_process,
             goal=str(baseline_goal),
             override=ov,
             source_board_sha256=bf_sha,
@@ -272,7 +304,7 @@ def run_engineering_case(
         b_enc = baseline_spec["enclosure"]
         steps.append(
             {
-                "step": f"solve_baseline({baseline_goal})",
+                "step": f"solve_baseline({baseline_process}/{baseline_goal})",
                 "ok": True,
                 "elapsed_s": round(time.perf_counter() - t0, 3),
                 "note": (
@@ -425,6 +457,14 @@ def run_engineering_case(
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 
+    # Step 5b: Multi-process Pareto exploration & deterministic veto log
+    pareto_report = explore_pareto_candidates(
+        board_features,
+        override=ov,
+        source_board_sha256=bf_sha,
+    )
+    _write_json_atomic(out_root / "pareto_report.json", pareto_report)
+
     report_md = _render_evidence_markdown(
         cfg,
         steps,
@@ -435,6 +475,7 @@ def run_engineering_case(
         cad_manifest,
         writeback_res,
         summary,
+        pareto_report=pareto_report,
     )
     _write_json_atomic(out_root / "case_summary.json", summary)
     (out_root / "report.md").write_text(report_md, encoding="utf-8")

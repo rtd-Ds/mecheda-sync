@@ -38,7 +38,7 @@ def _parse_tool_result(result: Any) -> dict[str, Any]:
     raise AssertionError(f"Unexpected MCP call_tool return format: {type(result)!r} -> {result!r}")
 
 
-def test_mcp_server_registers_all_7_tools() -> None:
+def test_mcp_server_registers_all_8_tools() -> None:
     server = create_mcp_server()
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
@@ -50,6 +50,7 @@ def test_mcp_server_registers_all_7_tools() -> None:
         "mecheda_verify",
         "mecheda_writeback",
         "mecheda_run_case",
+        "mecheda_explore_pareto",
     }
 
 
@@ -155,5 +156,21 @@ def test_mcp_server_end_to_end_pipeline_and_error_guard(tmp_path: Path, monkeypa
             )
         )
         assert wb_ok["ok"] is True
+
+        # 8th MCP tool: Pareto multi-process exploration
+        pareto_out = tmp_path / "pareto.json"
+        exp = _parse_tool_result(
+            await server.call_tool(
+                "mecheda_explore_pareto",
+                {
+                    "board_features_path": str(bf),
+                    "out_path": str(pareto_out),
+                },
+            )
+        )
+        assert exp["ok"] is True
+        assert exp["summary"]["total_candidates"] >= 8
+        assert len(exp["pareto_front_ids"]) >= 1
+        assert pareto_out.exists()
 
     asyncio.run(_run())

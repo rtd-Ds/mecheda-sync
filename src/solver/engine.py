@@ -500,6 +500,15 @@ def solve_enclosure(
             fin_groove_count = 0
             fin_groove_depth_mm = 0.0
 
+        fin_area_mm2 = (
+            2.0 * fin_groove_count * max(0.0, inner_l - 12.0) * fin_groove_depth_mm
+            if fin_groove_count > 0 and fin_groove_depth_mm > 0.0
+            else 0.0
+        )
+        effective_conv_area_mm2 = round(
+            outer_w * outer_l + 2.0 * (outer_w + outer_l) * outer_h + fin_area_mm2, 2
+        )
+
         th_res = solve_thermal_network(
             process=process,
             sources=heat_sources,
@@ -508,10 +517,12 @@ def solve_enclosure(
             tim_k_w_mk=float(th_override.get("tim_conductivity_w_mk", 3.0)),
             tim_free_thickness_mm=tim_free,
             tim_compressed_thickness_mm=tim_compressed,
+            effective_conv_area_mm2=effective_conv_area_mm2,
         )
         thermal_solution = {
             "enabled": th_res["enabled"] or (goal == "thermal_coupled"),
             "cooling_mode": cooling_mode,
+            "effective_conv_area_mm2": effective_conv_area_mm2,
             "ambient_temp_c": th_res["ambient_temp_c"],
             "total_power_w": th_res["total_power_w"],
             "max_shell_surface_temp_c": (
