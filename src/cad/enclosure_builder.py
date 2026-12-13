@@ -19,17 +19,21 @@ from build123d import (
     Align,
     Axis,
     Box,
+    Circle,
     Compound,
     Cylinder,
     Face,
     Location,
     Polygon as BdPolygon,
-    Rotation,
+    Rectangle,
+    RectangleRounded,
     Solid,
+    chamfer,
     export_step,
     export_stl,
     extrude,
     fillet,
+    loft,
 )
 
 from mecheda import __version__
@@ -49,6 +53,74 @@ def _rounded_box(width: float, length: float, height: float, radius: float, z_mi
     return b
 
 
+def _rounded_rect_face_at_z(width: float, length: float, radius: float, z: float) -> Face:
+    """Create a centered horizontal rounded-rectangle (or rectangle) Face at plane Z."""
+    r = min(radius, width * 0.25, length * 0.25)
+    if r > 0.05:
+        f = RectangleRounded(width, length, r).face()
+    else:
+        f = Rectangle(width, length).face()
+    return f.move(Location((0.0, 0.0, z)))
+
+
+def _loft_rounded_frustum(
+    w1: float,
+    l1: float,
+    r1: float,
+    z1: float,
+    w2: float,
+    l2: float,
+    r2: float,
+    z2: float,
+) -> Solid:
+    """Constructive ruled loft between two centered rounded-rectangle sections."""
+    use_round = (min(r1, w1 * 0.25, l1 * 0.25) > 0.05) and (min(r2, w2 * 0.25, l2 * 0.25) > 0.05)
+    if use_round:
+        f1 = _rounded_rect_face_at_z(w1, l1, r1, z1)
+        f2 = _rounded_rect_face_at_z(w2, l2, r2, z2)
+    else:
+        f1 = Rectangle(w1, l1).face().move(Location((0.0, 0.0, z1)))
+        f2 = Rectangle(w2, l2).face().move(Location((0.0, 0.0, z2)))
+    return loft([f1, f2])
+
+
+def _apply_end_face_finish(
+    blank: Solid,
+    *,
+    is_top: bool,
+    finish: dict[str, Any] | None,
+    body_h: float,
+    t_wall: float,
+) -> Solid:
+    """Apply top or bottom outer edge fillet/chamfer on solid blank BEFORE cavity subtraction."""
+    if not isinstance(finish, dict):
+        return blank
+    style = finish.get("style", "none")
+    size = float(finish.get("size_mm", 0.0))
+    if style == "none" or size <= 0.0:
+        return blank
+    eff_size = min(size, max(0.0, body_h * 0.30), max(0.0, t_wall * 0.45))
+    if eff_size < 0.15:
+        return blank
+    end_face = blank.faces().sort_by(Axis.Z)[-1 if is_top else 0]
+    edges = end_face.outer_wire().edges()
+    if style == "chamfer":
+        return chamfer(edges, length=eff_size)
+    if style == "fillet":
+        return fillet(edges, radius=eff_size)
+    return blank
+
+
+def _cutout_section_face(shape: str, w: float, h: float, cr: float, z: float) -> Face:
+    """Build a 2D Face at local Z for constructive cutout flare/pocket lofting."""
+    if shape == "circle":
+        return Circle(max(w, h) / 2.0).face().move(Location((0.0, 0.0, z)))
+    eff_r = (min(w, h) * 0.49) if shape == "stadium" else min(cr, w * 0.35, h * 0.35)
+    if shape in {"rounded_rect", "stadium"} and eff_r > 0.05:
+        return RectangleRounded(w, h, eff_r).face().move(Location((0.0, 0.0, z)))
+    return Rectangle(w, h).face().move(Location((0.0, 0.0, z)))
+
+
 def _cutout_prism(
     cutout: dict[str, Any],
     outer_w: float,
@@ -56,43 +128,106 @@ def _cutout_prism(
     outer_z_min: float,
     outer_z_max: float,
     t_wall: float,
+    wall_outer_offset: float = 0.0,
 ) -> Solid:
-    """Build a cutting prism for an orthogonal wall/top/bottom connector cutout."""
+    """Build a constructive composite cutting solid: through-prism + 45 deg entry flare + optional overmold recess.
+
+    Local +Z points OUTWARD from the nominal outer wall plane (local z = 0).
+    """
     face = cutout["access_face"]
     shape = cutout.get("shape", "rect")
     cw = float(cutout["cutout_width_mm"])
     ch = float(cutout["cutout_height_mm"])
     cr = float(cutout.get("corner_radius_mm", 0.0))
+    entry_ch = float(cutout.get("entry_chamfer_mm", 0.40))
     u, z = float(cutout["center_on_face_cad_mm"][0]), float(cutout["center_on_face_cad_mm"][1])
     depth = max(14.0, 4.0 * t_wall)
 
+    # 1. Through-cutout core prism spanning [-depth/2, +depth/2]
     if shape == "circle":
         r = max(cw, ch) / 2.0
-        if face in {"north", "south"}:
-            y_pos = (outer_l / 2.0) if face == "north" else (-outer_l / 2.0)
-            return Cylinder(r, depth, rotation=Rotation(90, 0, 0)).move(Location((u, y_pos, z)))
-        if face in {"east", "west"}:
-            x_pos = (outer_w / 2.0) if face == "east" else (-outer_w / 2.0)
-            return Cylinder(r, depth, rotation=Rotation(0, 90, 0)).move(Location((x_pos, u, z)))
-        z_pos = outer_z_max if face == "top" else outer_z_min
-        return Cylinder(r, depth).move(Location((u, z, z_pos)))
+        tool: Any = Cylinder(r, depth)
+    else:
+        tool = Box(cw, ch, depth)
+        eff_r = (min(cw, ch) * 0.49) if shape == "stadium" else min(cr, cw * 0.35, ch * 0.35)
+        if shape in {"rounded_rect", "stadium"} and eff_r > 0.05:
+            tool = fillet(tool.edges().filter_by(Axis.Z), radius=eff_r)
 
-    prism = Box(cw, ch, depth)
-    eff_r = (min(cw, ch) * 0.49) if shape == "stadium" else min(cr, cw * 0.35, ch * 0.35)
-    if shape in {"rounded_rect", "stadium"} and eff_r > 0.05:
-        prism = fillet(prism.edges().filter_by(Axis.Z), radius=eff_r)
+    # 2. Optional plug overmold recess pocket on exterior side
+    recess_cfg = cutout.get("overmold_recess_mm")
+    recess_depth = 0.0
+    if isinstance(recess_cfg, dict) and recess_cfg.get("enabled") and float(recess_cfg.get("depth_mm", 0.0)) > 0.05:
+        recess_depth = float(recess_cfg["depth_mm"])
+        rec_w = float(recess_cfg["width_mm"])
+        rec_h = float(recess_cfg["height_mm"])
+        rec_r = float(recess_cfg.get("corner_radius_mm", 1.0))
+        rec_total_z = recess_depth + wall_outer_offset + 2.0
+        pocket = Box(rec_w, rec_h, rec_total_z, align=(Align.CENTER, Align.CENTER, Align.MIN)).move(
+            Location((0.0, 0.0, -recess_depth))
+        )
+        eff_rec_r = min(rec_r, rec_w * 0.35, rec_h * 0.35)
+        if eff_rec_r > 0.05:
+            pocket = fillet(pocket.edges().filter_by(Axis.Z), radius=eff_rec_r)
+        tool = tool + pocket
+
+    # 3. Constructive 45-degree entry flare frustum (avoiding post-boolean BRepFilletAPI)
+    if entry_ch >= 0.10:
+        z_surface = -recess_depth if recess_depth > 0.0 else wall_outer_offset
+        z_inner = z_surface - entry_ch
+        z_outer = z_surface + 0.25
+        delta = (z_outer - z_inner)  # 45 deg -> radial expansion equals axial length
+        f_in = _cutout_section_face(shape, cw, ch, cr, z_inner)
+        f_out = _cutout_section_face(
+            shape,
+            cw + 2.0 * delta,
+            ch + 2.0 * delta,
+            cr + delta if shape != "rect" else 0.0,
+            z_outer,
+        )
+        flare = loft([f_in, f_out])
+        tool = tool + flare
 
     if face == "north":
-        return prism.rotate(Axis.X, -90).move(Location((u, outer_l / 2.0, z)))
+        return tool.rotate(Axis.X, -90).move(Location((u, outer_l / 2.0, z)))
     if face == "south":
-        return prism.rotate(Axis.X, 90).move(Location((u, -outer_l / 2.0, z)))
+        return tool.rotate(Axis.X, 90).move(Location((u, -outer_l / 2.0, z)))
     if face == "east":
-        return prism.rotate(Axis.Z, 90).rotate(Axis.Y, 90).move(Location((outer_w / 2.0, u, z)))
+        return tool.rotate(Axis.Z, 90).rotate(Axis.Y, 90).move(Location((outer_w / 2.0, u, z)))
     if face == "west":
-        return prism.rotate(Axis.Z, 90).rotate(Axis.Y, -90).move(Location((-outer_w / 2.0, u, z)))
+        return tool.rotate(Axis.Z, 90).rotate(Axis.Y, -90).move(Location((-outer_w / 2.0, u, z)))
     if face == "top":
-        return prism.move(Location((u, z, outer_z_max)))
-    return prism.move(Location((u, z, outer_z_min)))
+        return tool.move(Location((u, z, outer_z_max)))
+    return tool.rotate(Axis.X, 180).move(Location((u, z, outer_z_min)))
+
+
+def _make_triangular_rib(
+    bx: float,
+    by: float,
+    direction: str,
+    r0: float,
+    reach: float,
+    z_root: float,
+    z_tip: float,
+    rib_t: float,
+    bridged_to_wall: bool,
+) -> Solid:
+    """Build a 45-deg right-triangular stiffening rib around a boss in +X/-X/+Y/-Y."""
+    if bridged_to_wall:
+        z_wall_foot = z_root + (0.5 if z_tip > z_root else -0.5)
+        pts = [(r0, z_root), (reach, z_root), (reach, z_wall_foot), (r0, z_tip)]
+    else:
+        pts = [(r0, z_root), (reach, z_root), (r0, z_tip)]
+    face_xy = Face(BdPolygon(*pts, align=None))
+    solid = extrude(face_xy, amount=rib_t / 2.0, both=True)
+    # Map local (X, Y, Z) -> (X, -Z, Y) so rib lies in XZ plane with thickness along Y
+    solid = solid.rotate(Axis.X, 90)
+    if direction == "-X":
+        solid = solid.rotate(Axis.Z, 180)
+    elif direction == "+Y":
+        solid = solid.rotate(Axis.Z, 90)
+    elif direction == "-Y":
+        solid = solid.rotate(Axis.Z, -90)
+    return solid.move(Location((bx, by, 0.0)))
 
 
 def _build_pcb_assembly(
@@ -183,26 +318,72 @@ def build_enclosure_cad(
     t_wall = float(enc["wall_thickness_mm"])
     r_outer = float(enc["outer_fillet_radius_mm"])
     r_inner = max(0.5, r_outer - t_wall)
+    edge_finish = enc.get("top_bottom_edge_finish")
+    shift_x, shift_y = shell_spec["cad_origin_policy"]["pcb_center_shift_mm"]
 
     lip_h = float(lip["lip_height_mm"])
     lip_clr = float(lip["lip_clearance_mm"])
     lip_tip_gap = float(lip["lip_axial_tip_gap_mm"])
+    lip_lead_ch = float(lip.get("lip_lead_chamfer_mm", 0.30))
     inner_lip_t = float(lip["inner_lip_thickness_mm"])
+    local_rim_thickened = bool(lip.get("local_rim_thickened", False))
+    rim_wall = float(lip.get("rim_wall_thickness_mm", t_wall))
+    delta_out = max(0.0, rim_wall - t_wall) if local_rim_thickened else 0.0
 
     # Stage in system temp (ASCII-safe for OpenCASCADE StlAPI_Writer on non-ASCII Windows paths)
     staging_dir = Path(tempfile.mkdtemp(prefix="mecheda_stage_"))
     try:
-        # 1. Lower shell body
+        # 1. Lower shell body (apply bottom edge finish on solid blank BEFORE cavity cut)
         lower_h = parting_z - outer_z_min
         lower: Any = _rounded_box(outer_w, outer_l, lower_h, r_outer, outer_z_min)
+        lower = _apply_end_face_finish(
+            lower, is_top=False, finish=edge_finish, body_h=lower_h, t_wall=t_wall
+        )
+
+        # Optional external rim collar on lower shell (preserves inner_w x inner_l for Z <= board_t)
+        if delta_out > 1e-4:
+            z_collar_bot = max(outer_z_min + 0.9, parting_z - 2.2)
+            avail_low = parting_z - z_collar_bot
+            if avail_low > 0.4:
+                h_ramp = min(delta_out, avail_low * 0.5)
+                col_w = outer_w + 2.0 * delta_out
+                col_l = outer_l + 2.0 * delta_out
+                col_r = r_outer + delta_out
+                ramp_low = _loft_rounded_frustum(
+                    outer_w, outer_l, r_outer, z_collar_bot,
+                    col_w, col_l, col_r, z_collar_bot + h_ramp,
+                )
+                band_low = _rounded_box(
+                    col_w, col_l, parting_z - (z_collar_bot + h_ramp), col_r, z_collar_bot + h_ramp
+                )
+                lower = lower + ramp_low + band_low
+
         lower_cav = _rounded_box(inner_w, inner_l, parting_z - inner_z_min + 1.0, r_inner, inner_z_min)
         lower = lower - lower_cav
 
+        # Male stepped lip with constructive 45-deg outer lead-in chamfer
         male_lip_h = max(0.4, lip_h - lip_tip_gap)
         male_outer_w = inner_w + 2.0 * inner_lip_t
         male_outer_l = inner_l + 2.0 * inner_lip_t
-        male_lip = _rounded_box(male_outer_w, male_outer_l, male_lip_h, r_inner + inner_lip_t, parting_z)
-        male_lip_hole = _rounded_box(inner_w, inner_l, male_lip_h + 0.2, r_inner, parting_z - 0.1)
+        r_male = r_inner + inner_lip_t
+        eff_lead = min(lip_lead_ch, inner_lip_t * 0.35, male_lip_h * 0.40)
+        if eff_lead >= 0.10:
+            straight_h = male_lip_h - eff_lead
+            male_base = _rounded_box(male_outer_w, male_outer_l, straight_h + 0.2, r_male, parting_z - 0.2)
+            male_tip = _loft_rounded_frustum(
+                male_outer_w,
+                male_outer_l,
+                r_male,
+                parting_z + straight_h,
+                male_outer_w - 2.0 * eff_lead,
+                male_outer_l - 2.0 * eff_lead,
+                max(0.2, r_male - eff_lead),
+                parting_z + male_lip_h,
+            )
+            male_lip = male_base + male_tip
+        else:
+            male_lip = _rounded_box(male_outer_w, male_outer_l, male_lip_h + 0.2, r_male, parting_z - 0.2)
+        male_lip_hole = _rounded_box(inner_w, inner_l, male_lip_h + 0.5, r_inner, parting_z - 0.3)
         lower = lower + (male_lip - male_lip_hole)
 
         # Optional external mounting flanges (goal == "flange_mount")
@@ -221,9 +402,29 @@ def build_enclosure_cad(
                 )
                 lower = lower + (ear - hole)
 
-        # 2. Upper shell body
+        # 2. Upper shell body (apply top edge finish on solid blank BEFORE cavity cut)
         upper_h = outer_z_max - parting_z
         upper: Any = _rounded_box(outer_w, outer_l, upper_h, r_outer, parting_z)
+        upper = _apply_end_face_finish(
+            upper, is_top=True, finish=edge_finish, body_h=upper_h, t_wall=t_wall
+        )
+
+        # Optional external rim collar on upper shell
+        if delta_out > 1e-4:
+            z_collar_top = min(outer_z_max - 0.9, parting_z + lip_h + 1.2)
+            avail_up = z_collar_top - parting_z
+            if avail_up > 0.4:
+                h_ramp = min(delta_out, avail_up * 0.4)
+                col_w = outer_w + 2.0 * delta_out
+                col_l = outer_l + 2.0 * delta_out
+                col_r = r_outer + delta_out
+                band_up = _rounded_box(col_w, col_l, avail_up - h_ramp, col_r, parting_z)
+                ramp_up = _loft_rounded_frustum(
+                    col_w, col_l, col_r, parting_z + avail_up - h_ramp,
+                    outer_w, outer_l, r_outer, z_collar_top,
+                )
+                upper = upper + band_up + ramp_up
+
         upper_cav = _rounded_box(inner_w, inner_l, inner_z_max - parting_z + 1.0, r_inner, parting_z - 1.0)
         upper = upper - upper_cav
 
@@ -234,24 +435,82 @@ def build_enclosure_cad(
         )
         upper = upper - female_groove
 
-        # Optional cooling vent slots on upper roof (goal == "thermal_coupled")
+        # Optional cooling features on upper roof (conduction_pedestal vs convection_vents)
         th_sol = shell_spec.get("thermal_solution")
-        if isinstance(th_sol, dict) and int(th_sol.get("vent_slot_count") or 0) > 0:
-            v_cnt = int(th_sol["vent_slot_count"])
-            v_w = float(th_sol.get("vent_slot_width_mm") or 2.0)
-            v_rib = float(th_sol.get("vent_rib_width_mm") or 2.0)
-            pitch = v_w + v_rib
-            slot_len = min(inner_l * 0.45, max(8.0, inner_l - 16.0))
-            start_x = -0.5 * (v_cnt - 1) * pitch
-            for idx in range(v_cnt):
-                sx = start_x + idx * pitch
-                slot = Box(v_w, slot_len, t_wall + 4.0).move(Location((sx, 0.0, outer_z_max - t_wall / 2.0)))
-                upper = upper - slot
+        if isinstance(th_sol, dict):
+            cooling_mode = th_sol.get("cooling_mode")
+            if cooling_mode == "conduction_pedestal":
+                ped_xy_clip = _rounded_box(
+                    inner_w, inner_l, (inner_z_max - parting_z) + 1.0, r_inner, parting_z - 0.5
+                )
+                for ped in th_sol.get("pedestals", []):
+                    protrusion = float(ped.get("protrusion_height_mm", 0.0))
+                    if protrusion < 0.20:
+                        continue
+                    px, py = float(ped["center_cad_mm"][0]), float(ped["center_cad_mm"][1])
+                    pw = float(ped["width_mm"])
+                    pl = float(ped["length_mm"])
+                    bot_z = float(ped["bottom_z_mm"])
+                    ped_r = min(1.0, pw * 0.2, pl * 0.2)
+                    ped_solid: Any = _rounded_box(pw, pl, protrusion + 0.30, ped_r, bot_z).move(
+                        Location((px, py, 0.0))
+                    )
+                    # Subtract 0.4 mm safety boxes of all OTHER components to guarantee C03 == 0.0
+                    for comp in board_features.get("components", []):
+                        if comp["designator"] == ped["designator"]:
+                            continue
+                        b3 = comp["bbox_3d_mm"]
+                        if float(b3["zmax"]) + 0.40 <= bot_z:
+                            continue
+                        dx = float(b3["xmax"]) - float(b3["xmin"]) + 0.80
+                        dy = float(b3["ymax"]) - float(b3["ymin"]) + 0.80
+                        dz = float(b3["zmax"]) - float(b3["zmin"]) + 0.80
+                        ccx = (float(b3["xmin"]) + float(b3["xmax"])) / 2.0 + shift_x
+                        ccy = (float(b3["ymin"]) + float(b3["ymax"])) / 2.0 + shift_y
+                        ccz = (float(b3["zmin"]) + float(b3["zmax"])) / 2.0
+                        ped_solid = ped_solid - Box(dx, dy, dz).move(Location((ccx, ccy, ccz)))
+                    ped_clipped = ped_solid & ped_xy_clip
+                    if list(ped_clipped.solids()):
+                        upper = upper + ped_clipped
 
-        # 3. Screw bosses & root stiffening ribs
+                # Outer roof blind fin grooves (never pierce inner cavity)
+                fin_cnt = int(th_sol.get("fin_groove_count") or 0)
+                fin_depth = float(th_sol.get("fin_groove_depth_mm") or 0.0)
+                if fin_cnt > 0 and fin_depth >= 0.20 and (t_wall - fin_depth) >= 1.0 - 1e-9:
+                    g_w = 2.0
+                    g_pitch = 4.0
+                    max_fit = max(0, int((inner_w - 6.0) // g_pitch))
+                    eff_cnt = min(fin_cnt, max_fit)
+                    g_len = max(8.0, inner_l - 12.0)
+                    if eff_cnt > 0 and g_len > 4.0:
+                        start_x = -0.5 * (eff_cnt - 1) * g_pitch
+                        for idx in range(eff_cnt):
+                            gx = start_x + idx * g_pitch
+                            groove = Box(
+                                g_w, g_len, fin_depth + 0.5, align=(Align.CENTER, Align.CENTER, Align.MIN)
+                            ).move(Location((gx, 0.0, outer_z_max - fin_depth)))
+                            upper = upper - groove
+            elif int(th_sol.get("vent_slot_count") or 0) > 0:
+                v_cnt = int(th_sol["vent_slot_count"])
+                v_w = float(th_sol.get("vent_slot_width_mm") or 2.0)
+                v_rib = float(th_sol.get("vent_rib_width_mm") or 2.0)
+                pitch = v_w + v_rib
+                slot_len = min(inner_l * 0.45, max(8.0, inner_l - 16.0))
+                start_x = -0.5 * (v_cnt - 1) * pitch
+                for idx in range(v_cnt):
+                    sx = start_x + idx * pitch
+                    slot = Box(v_w, slot_len, t_wall + 4.0).move(Location((sx, 0.0, outer_z_max - t_wall / 2.0)))
+                    upper = upper - slot
+
+        # 3. Screw bosses & 45-deg triangular stiffening ribs (with near-wall bridging)
         bosses = shell_spec["fastening"]["screw_bosses"]
         board_t = float(enc["board_thickness_mm"])
-        upper_cav_clip = _rounded_box(inner_w, inner_l, inner_z_max - board_t, r_inner, board_t)
+        upper_rib_clip = _rounded_box(
+            inner_w + 0.6, inner_l + 0.6, inner_z_max - board_t + 0.3, r_inner + 0.3, board_t
+        )
+        lower_rib_clip = _rounded_box(
+            inner_w + 0.6, inner_l + 0.6, max(0.5, 0.0 - inner_z_min + 0.3), r_inner + 0.3, inner_z_min - 0.3
+        )
 
         for boss in bosses:
             bx, by = float(boss["center_cad_mm"][0]), float(boss["center_cad_mm"][1])
@@ -259,17 +518,40 @@ def build_enclosure_cad(
             rib_t = float(boss.get("rib_thickness_mm", 1.0))
 
             lower_boss_h = 0.0 - inner_z_min
+            l_od = float(boss["lower_od_mm"])
+            l_id = float(boss["lower_id_mm"])
             if lower_boss_h > 0.2:
                 standoff = Cylinder(
-                    float(boss["lower_od_mm"]) / 2.0,
-                    lower_boss_h,
+                    l_od / 2.0,
+                    lower_boss_h + 0.2,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
-                ).move(Location((bx, by, inner_z_min)))
+                ).move(Location((bx, by, inner_z_min - 0.2)))
                 lower = lower + standoff
+
+                if rib_cnt >= 4 and lower_boss_h >= 2.5 and rib_t >= 0.5:
+                    l_rib_h = min(lower_boss_h * 0.60, max(1.0, lower_boss_h - 0.8))
+                    r0_l = max(l_id / 2.0 + 0.2, l_od / 2.0 - 0.4)
+                    dists = {
+                        "+X": inner_w / 2.0 - bx,
+                        "-X": inner_w / 2.0 + bx,
+                        "+Y": inner_l / 2.0 - by,
+                        "-Y": inner_l / 2.0 + by,
+                    }
+                    for dname, d_wall in dists.items():
+                        w_gap = d_wall - l_od / 2.0
+                        bridged = 0.0 < w_gap < 2.5
+                        reach = (d_wall + 0.30) if bridged else (l_od / 2.0 + min(2.0, l_rib_h))
+                        if reach > r0_l + 0.3:
+                            rib_s = _make_triangular_rib(
+                                bx, by, dname, r0_l, reach, inner_z_min - 0.2, inner_z_min + l_rib_h, rib_t, bridged
+                            )
+                            rib_c = rib_s & lower_rib_clip
+                            if list(rib_c.solids()):
+                                lower = lower + rib_c
 
             thru_h = 0.0 - outer_z_min + 0.4
             thru_cyl = Cylinder(
-                float(boss["lower_id_mm"]) / 2.0,
+                l_id / 2.0,
                 thru_h,
                 align=(Align.CENTER, Align.CENTER, Align.MIN),
             ).move(Location((bx, by, outer_z_min - 0.2)))
@@ -287,35 +569,118 @@ def build_enclosure_cad(
             upper_boss_h = inner_z_max - board_t
             if upper_boss_h > 0.5:
                 u_od = float(boss["upper_od_mm"])
+                u_id = float(boss["upper_id_mm"])
                 u_boss = Cylinder(
                     u_od / 2.0,
-                    upper_boss_h,
+                    upper_boss_h + 0.2,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 ).move(Location((bx, by, board_t)))
                 upper = upper + u_boss
 
-                if rib_cnt >= 4 and upper_boss_h > 3.0 and rib_t >= 0.5:
-                    rib_h = min(upper_boss_h * 0.45, max(1.0, upper_boss_h - 2.0))
-                    rib_span = u_od + 2.4
-                    rib_x = Box(rib_span, rib_t, rib_h, align=(Align.CENTER, Align.CENTER, Align.MAX)).move(
-                        Location((bx, by, inner_z_max))
-                    )
-                    rib_y = Box(rib_t, rib_span, rib_h, align=(Align.CENTER, Align.CENTER, Align.MAX)).move(
-                        Location((bx, by, inner_z_max))
-                    )
-                    upper = upper + ((rib_x + rib_y) & upper_cav_clip)
+                if rib_cnt >= 4 and upper_boss_h > 2.5 and rib_t >= 0.5:
+                    rib_h = min(upper_boss_h * 0.60, max(1.0, upper_boss_h - 1.5))
+                    r0_u = max(u_id / 2.0 + 0.2, u_od / 2.0 - 0.4)
+                    dists = {
+                        "+X": inner_w / 2.0 - bx,
+                        "-X": inner_w / 2.0 + bx,
+                        "+Y": inner_l / 2.0 - by,
+                        "-Y": inner_l / 2.0 + by,
+                    }
+                    for dname, d_wall in dists.items():
+                        w_gap = d_wall - u_od / 2.0
+                        bridged = 0.0 < w_gap < 2.5
+                        reach = (d_wall + 0.30) if bridged else (u_od / 2.0 + min(2.0, rib_h))
+                        if reach > r0_u + 0.3:
+                            rib_s = _make_triangular_rib(
+                                bx, by, dname, r0_u, reach, inner_z_max + 0.2, inner_z_max - rib_h, rib_t, bridged
+                            )
+                            rib_c = rib_s & upper_rib_clip
+                            if list(rib_c.solids()):
+                                upper = upper + rib_c
 
                 pilot_depth = max(0.5, upper_boss_h - 0.5)
                 u_pilot = Cylinder(
-                    float(boss["upper_id_mm"]) / 2.0,
+                    u_id / 2.0,
                     pilot_depth + 0.2,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 ).move(Location((bx, by, board_t - 0.2)))
                 upper = upper - u_pilot
 
-        # 4. Connector cutouts
+        # 3b. Optional board_edge_slot clamping ledges (when datum_mode == "board_edge_slot" and no screw bosses)
+        bes = shell_spec.get("board_edge_slots")
+        if isinstance(bes, dict) and bes.get("enabled") and not bosses:
+            ledge_w = float(bes.get("ledge_width_mm", 0.8))
+            low_h = min(float(bes.get("lower_support_height_mm", 1.0)), max(0.3, 0.0 - inner_z_min - 0.1))
+            up_h = min(float(bes.get("upper_clamp_height_mm", 1.0)), max(0.3, inner_z_max - board_t - 0.2))
+            clamp_gap = float(bes.get("clamp_z_gap_mm", 0.05))
+            ledge_len = min(8.0, max(3.5, inner_w * 0.18))
+            x_off = max(0.0, inner_w / 2.0 - r_inner - ledge_len / 2.0 - 1.5)
+            x_positions = [-x_off, x_off] if x_off > ledge_len * 0.6 else [0.0]
+
+            # Build component safety subtraction boxes (0.2 mm margin)
+            comp_guard_boxes: list[Solid] = []
+            for comp in board_features.get("components", []):
+                b3 = comp["bbox_3d_mm"]
+                dx = float(b3["xmax"]) - float(b3["xmin"]) + 0.4
+                dy = float(b3["ymax"]) - float(b3["ymin"]) + 0.4
+                dz = float(b3["zmax"]) - float(b3["zmin"]) + 0.4
+                ccx = (float(b3["xmin"]) + float(b3["xmax"])) / 2.0 + shift_x
+                ccy = (float(b3["ymin"]) + float(b3["ymax"])) / 2.0 + shift_y
+                ccz = (float(b3["zmin"]) + float(b3["zmax"])) / 2.0
+                comp_guard_boxes.append(Box(dx, dy, dz).move(Location((ccx, ccy, ccz))))
+
+            for side_sign in (-1.0, 1.0):
+                face_name = "north" if side_sign > 0 else "south"
+                face_cutouts = [c for c in shell_spec.get("cutouts", []) if c["access_face"] == face_name]
+                for lx in x_positions:
+                    # Skip if overlapping a cutout on this face
+                    if any(
+                        abs(lx - float(c["center_on_face_cad_mm"][0])) < (float(c["cutout_width_mm"]) / 2.0 + ledge_len / 2.0 + 1.5)
+                        for c in face_cutouts
+                    ):
+                        continue
+                    ly = side_sign * (inner_l / 2.0 - (ledge_w - 0.3) / 2.0)
+                    if low_h >= 0.3:
+                        low_ledge: Any = Box(
+                            ledge_len, ledge_w + 0.3, low_h, align=(Align.CENTER, Align.CENTER, Align.MAX)
+                        ).move(Location((lx, ly, 0.0)))
+                        for gb in comp_guard_boxes:
+                            low_ledge = low_ledge - gb
+                        if list(low_ledge.solids()):
+                            lower = lower + low_ledge
+                    if up_h >= 0.3 and (inner_z_max - (parting_z + lip_h)) >= 0.8:
+                        anchor_top_z = min(inner_z_max - 0.1, parting_z + lip_h + 1.2)
+                        anchor_bot_z = parting_z + lip_h + 0.1
+                        # Vertical clamp finger clears the male lip radially by 0.05 mm
+                        finger_thick = max(0.5, ledge_w - 0.05)
+                        finger_y = side_sign * (inner_l / 2.0 - 0.05 - finger_thick / 2.0)
+                        finger_h = anchor_top_z - (board_t + clamp_gap)
+                        anchor_y = side_sign * (inner_l / 2.0 - (ledge_w - 0.35) / 2.0)
+                        anchor_h = max(0.4, anchor_top_z - anchor_bot_z)
+                        if finger_h >= 0.4:
+                            finger: Any = Box(
+                                ledge_len, finger_thick, finger_h, align=(Align.CENTER, Align.CENTER, Align.MIN)
+                            ).move(Location((lx, finger_y, board_t + clamp_gap)))
+                            anchor: Any = Box(
+                                ledge_len, ledge_w + 0.35, anchor_h, align=(Align.CENTER, Align.CENTER, Align.MIN)
+                            ).move(Location((lx, anchor_y, anchor_bot_z)))
+                            up_ledge: Any = finger + anchor
+                            for gb in comp_guard_boxes:
+                                up_ledge = up_ledge - gb
+                            if list(up_ledge.solids()):
+                                upper = upper + up_ledge
+
+        # 4. Connector cutouts (with constructive 45-deg flare & optional overmold recess)
         for cutout in shell_spec.get("cutouts", []):
-            prism = _cutout_prism(cutout, outer_w, outer_l, outer_z_min, outer_z_max, t_wall)
+            prism = _cutout_prism(
+                cutout,
+                outer_w,
+                outer_l,
+                outer_z_min,
+                outer_z_max,
+                t_wall,
+                wall_outer_offset=delta_out,
+            )
             lower = lower - prism
             upper = upper - prism
 

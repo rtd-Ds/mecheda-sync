@@ -680,6 +680,9 @@ def verify_build_artifacts(
                     bc = conn_by_des.get(c["designator"])
                     if bc:
                         recess = t_wall + float(shell_spec["clearances_mm"]["pcb_xy_mm"]) - float(bc.get("protrusion_past_board_edge_mm", 0.0))
+                        ov_rec = c.get("overmold_recess_mm")
+                        if isinstance(ov_rec, dict) and ov_rec.get("enabled"):
+                            recess = max(0.0, recess - float(ov_rec.get("depth_mm", 0.0)))
                         overmold = bc.get("plug_overmold_clearance_mm")
                         if isinstance(overmold, dict) and overmold.get("reach_depth_mm") is not None:
                             if recess > float(overmold["reach_depth_mm"]) + 1e-9:

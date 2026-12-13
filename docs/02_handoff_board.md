@@ -6,8 +6,8 @@
 
 ## 一、 当前状态总览
 
-- **当前阶段**：**阶段 1 · P7 已完成（三大可复现工程案例 + 14 条异常/降级拦截证据集 + 基于官方 MCP Python SDK 2.x 的 7 工具 stdio MCP Server + 全量 `pytest` 52/52 通过），下一优先进入 P8（本机实机 `lceda-pro` DRC 闭环验证、真实 `.epro2 -> .eprj3` 样本联调、SolidWorks STEP 第三方背书截图与演示视频录制）**
-- **最近更新时间**：2026-12-12
+- **当前阶段**：**阶段 2 · P9 深度打磨升级启动（Carbon 已完成 `v1.5` 接口扩展与 `docs/05_polish_execution_plan.md` 四步零踩坑施工蓝图，下一最高优先由 Neon 依次执行 `P9.1` 工业级 3D 几何精修 → `P9.2` Pareto 多方案探索器与精细禁布回写 → `P9.3` 三大真板 `.eprj3` 重铸与真机 DRC `committed` → `P9.4` 自动 SVG 工程图与 README 视觉收口）**
+- **最近更新时间**：2026-12-13
 - **已完成事项**：
   - [x] 立项申报书定稿并通过赛事官方立项审核（2026-12-07 12:26:39）
   - [x] Antigravity 双池模型省额度分工策略确定（见 `AGENTS.md`）
@@ -37,7 +37,11 @@
 | **P5** | **【已完成】环境排雷 + `git init` 建仓 + 模块脚手架**：① 建立独立 `Python 3.12` `.venv`（`uv`），实测装通 `build123d`/`OCP`/`shapely`/`jsonschema`/`pyyaml`/`pytest`/`mcp` 并跑通最小 STEP 导出与布尔体积测试；② `git init` + `.gitignore` + `pyproject.toml` + `README.md` + `SKILL.md` + `src/{eda,cad,solver,mcp}` + `tests/` 脚手架与异常码定义，完成 Day 1 首笔真实 Commit | `Gemini 4 Neon (Medium)` 或 `Gemini 4 Hydrogen (Medium)` | `@AGENTS.md` `@docs/01_interfaces_and_rules.md` `@docs/04_sw_preferences.md` | 已完成 |
 | **P6** | **【已完成】首个端到端垂直切片（Vertical Slice）打通**：用真实 `BLDC_Controller.eprj3` 跑通 `mecheda extract -> solve -> build-cad -> verify(0.00 mm³ / E09=0.000 mm) -> Level 1 writeback(format validate error=0)` 全闭环，冻结 `shell_spec.schema.json` 与 `rule_check_report.schema.json`，`pytest` 21/21 全绿 | `Orchestrator (Neon High)` / `Neon (Medium)` | `@docs/01_interfaces_and_rules.md` `@docs/03_eprj3_probe_notes.md` `@docs/04_sw_preferences.md` | 已完成 |
 | **P7** | **【已完成】三大独立工程案例 + 异常拦截证据集 + MCP Server**：落地 `mecheda run-case` 一键运行器与验收报告生成、3 个独立可复现案例（`compact -25.66%` / `cnc_alu` 2× 热耦合 / `3d_print_nylon` 法兰与 Level 2 重排，均 `C03=0.000000 mm³`、`E09=0.0001 mm`、`fail=0`）、14 条异常/降级语料（覆盖全部 8 类 `ERR_*` + 2 类 `WARN_*`）及 7 工具 stdio `MCPServer`（`mecheda-mcp`），`pytest` **52/52 全绿** + 真实 stdio 子进程冒烟通过 | `Neon (Medium)` + `Claude Sonnet 5.5`（交叉 Review） | `@docs/00_proposal.md` `@docs/01_interfaces_and_rules.md` | **已完成** |
-| **P8（当前最高优先）** | **实机 DRC 闭环 + 真实样本转换 + 公开仓推送与演示交付**：① 客户端另存 4 份 `.epro2` 为 `.eprj3` 跑实板 `extract`/异常拦截；② 已登录 `lceda-pro` 实机验证案例 1–3 回写 `drc_before/after` 0 错误；③ SolidWorks 打开 `assembly_check.step` 做 0.00 mm³ 干涉截图；④ 推送 GitHub 公开仓并录制含条件变更与异常拦截的演示视频 | `Gemini 4 Hydrogen (Medium)` / `Neon (Medium)` | `@README.md` `@docs/evidence/error_interception_report.md` | **待执行** |
+| **P9.1（当前最高优先）** | **3D 外壳工业级几何精修**：向后兼容扩展 `shell_spec.schema.json`；补齐 `cnc_alu` 导热垫内顶凸台 + 外顶盲槽鳍片（消除案例 2 剖面悬空穿帮）、毛坯期顶/底外缘圆角/CNC 倒角、构造式开孔 45° 引导喇叭口 + 插头避让沉台、止口外腰线局部加厚、45° 三角斜肋加强筋（含近壁桥接）及 `board_edge_slot` 夹板卡槽 | `Gemini 4 Neon (Medium)` | `@docs/05_polish_execution_plan.md` `@docs/01_interfaces_and_rules.md` | **待执行** |
+| **P9.2** | **动态热模型 + Pareto 多方案权衡器 + Level 1 精细禁布回写**：动态外壳表面积 + 树脂 HDT 校核 + 案例 2 升级真实 `3.5W` 负载；新增 `mecheda explore` 与第 8 个 MCP 工具 `mecheda_explore_pareto`（输出 AI 否决修正日志 + 4 维 Pareto 前沿）；Level 1 回写增加螺丝柱压接禁布环与导热凸台标记 | `Gemini 4 Neon (Medium)` | `@docs/05_polish_execution_plan.md` `@docs/01_interfaces_and_rules.md` | **待执行** |
+| **P9.3** | **三大公开案例真板 `.eprj3` 重铸 + `--live-cli` 真机 STEP 衔接**：用带完整 `FOOTPRINT/DEVICE/PAD/NET` 的真实多文档 `.eprj3` 替换 12 行 Mock，真机 `lceda-pro` 跑通 `drc_before=0 -> drc_after=0` 刷新证据为 `committed`；新增可选 `--live-cli` 真机 STEP 提取与精细 PCBA 装配 | `Gemini 4 Neon (Medium)` | `@docs/05_polish_execution_plan.md` `@docs/03_eprj3_probe_notes.md` | **待执行** |
+| **P9.4** | **自动 SVG 矢量工程图 + README 门面视觉升级**：`run-case` 自动生成带尺寸标注的外壳俯视/剖面 SVG（清晰展示止口、螺丝柱与导热凸台压紧导热垫）及公差/Pareto 对比 SVG 嵌入 `report.md` 与 `README.md` | `Gemini 4 Neon (Medium)` | `@docs/05_polish_execution_plan.md` `@README.md` | **待执行** |
+| **P8（最终收官）** | **SW/EDA 实拍背书 + GitHub 公开仓推送与演示视频**：放入 SolidWorks 导热凸台剖面 `0.00 mm³` 干涉截图与嘉立创 EDA 禁布环截图、推送 GitHub 公开仓并录制演示视频 | 人工 + `Gemini 4 Hydrogen (Medium)` | `@README.md` | P8.1 已完成，余项待 P9 后收口 |
 
 ---
 
@@ -239,3 +243,13 @@
   - 真机验证 `BCM_Controller` 回写 `format validate error=0`，`drc_after` 从 89 收敛至 **1 条 `Physical Error`**（0 电气/间距/网络错误，证实原生 3D 限高规则生效并自动回滚）；SolidWorks 实测导入 `assembly_check.step` 干涉检查为 **「无干涉」**。
 - **遗留问题 / 风险**：
   - `柠檬FOC开源邮票孔板` 仍为 `.epro2`，待按需另存为 `.eprj3`；尚未绑定 GitHub 远程仓库地址。
+
+### [2026-12-13 12:30] 阶段二深度打磨总架构定型（P9.1–P9.4 施工蓝图落盘）
+- **使用模型**：Gemini 4 Carbon (High)
+- **修改文件**：`docs/01_interfaces_and_rules.md`（升级至 v1.5）、`docs/05_polish_execution_plan.md`（新建）、`docs/02_handoff_board.md`
+- **完成内容**：
+  - 全量审计代码、Schema 与 52 条回归测试锁，定位当前“底盘硬核但 3D 模型/案例表现显简陋”的 5 大根因（包括案例 2 `U1/Q1` 头顶悬空 `4.9~7.1 mm` 无导热凸台的剖面穿帮隐患、`examples/` 12 行极简 `.epcb2` Mock、静态固定 `2500 mm²` 对流面积与单点查表无 Pareto 否决台账、Level 1 缺少螺丝柱防压碎禁布环、全仓零工程图视觉资产）；
+  - 制定零踩坑四步施工蓝图 [`docs/05_polish_execution_plan.md`](./05_polish_execution_plan.md) 并同步扩展 [`docs/01_interfaces_and_rules.md`](./01_interfaces_and_rules.md) 第六节（v1.5）：提前排掉 5 个高危工程雷区（① `shell_spec.schema.json` `additionalProperties: false` 向后兼容可选扩展；② `formulas.solve_thermal_network` 默认 `2500.0` 签名锁保护 `test_rt10`；③ `conduction_pedestal` vs `convection_vents` 分流保护 `test_rt13` 塑料上壳减重断言；④ 毛坯期先行倒角 + 构造式喇叭口/沉台刀具规避 OpenCASCADE `BRepFilletAPI` 崩溃；⑤ 外腰线止口加厚避免侵入 `Z <= board_t` 阻挡 PCB 装入）。
+- **遗留问题 / 风险**：
+  - 无代码破坏，现有 `pytest` 52/52 保持全绿，待 Neon 分两个窗口按 `P9.1 -> P9.2` 与 `P9.3 -> P9.4` 落地实现并分步 Commit。
+- **下一窗口建议**：新开窗口切换至 **`Gemini 4 Neon (Medium)`**（或 `Orchestrator Neon High`），直接引用 `@AGENTS.md` `@docs/02_handoff_board.md` `@docs/05_polish_execution_plan.md` `@docs/01_interfaces_and_rules.md` 执行 **窗口 A（先完成 `P9.1` 工业级 3D 外壳几何精修并跑绿 pytest Commit，再继续完成 `P9.2` 动态热模型 + `mecheda explore` Pareto 多方案权衡器 + Level 1 精细禁布环回写并 Commit）**。

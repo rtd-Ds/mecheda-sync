@@ -364,6 +364,32 @@ def solve_enclosure(
 
         u_raw, z_raw = float(prof["center_on_face_mm"][0]), float(prof["center_on_face_mm"][1])
         u_cad = (u_raw - cy) if face in {"east", "west"} else (u_raw - cx)
+        cutout_w = round(nom_w + 2.0 * half_clr, 4)
+        cutout_h = round(nom_h + 2.0 * half_clr, 4)
+
+        protrusion = float(conn.get("protrusion_past_board_edge_mm", 0.0))
+        recess = t_wall + pcb_xy - protrusion
+        overmold_cfg = conn.get("plug_overmold_clearance_mm")
+        reach_depth = (
+            float(overmold_cfg["reach_depth_mm"])
+            if isinstance(overmold_cfg, dict) and overmold_cfg.get("reach_depth_mm") is not None
+            else None
+        )
+        overmold_recess_mm = None
+        if face in {"north", "south", "east", "west"} and (
+            (protrusion <= 0.0 and t_wall >= 1.6 - 1e-9)
+            or (reach_depth is not None and recess > reach_depth + 1e-9)
+        ):
+            rem_wall = max(1.0, min_feature)
+            pocket_depth = round(max(0.0, t_wall - rem_wall), 4)
+            if pocket_depth >= 0.30:
+                overmold_recess_mm = {
+                    "enabled": True,
+                    "width_mm": round(cutout_w + 4.0, 4),
+                    "height_mm": round(cutout_h + 4.0, 4),
+                    "depth_mm": pocket_depth,
+                    "corner_radius_mm": 1.0,
+                }
 
         cutouts.append(
             {
@@ -373,14 +399,15 @@ def solve_enclosure(
                 "shape": prof["shape"],
                 "nominal_width_mm": round(nom_w, 4),
                 "nominal_height_mm": round(nom_h, 4),
-                "cutout_width_mm": round(nom_w + 2.0 * half_clr, 4),
-                "cutout_height_mm": round(nom_h + 2.0 * half_clr, 4),
+                "cutout_width_mm": cutout_w,
+                "cutout_height_mm": cutout_h,
                 "corner_radius_mm": round(float(prof.get("corner_radius_mm", 0.5)), 4),
                 "center_on_face_cad_mm": [round(u_cad, 4), round(z_raw, 4)],
                 "entry_chamfer_mm": 0.40,
                 "half_clearance_wc_mm": c_stack["G0_wc_mm"],
                 "half_clearance_rss_mm": c_stack["G0_rss_mm"],
                 "applied_half_clearance_mm": half_clr,
+                "overmold_recess_mm": overmold_recess_mm,
             }
         )
 
@@ -410,6 +437,69 @@ def solve_enclosure(
     thermal_solution = None
     if goal == "thermal_coupled" or heat_sources:
         tim_free = float(th_override.get("tim_free_thickness_mm", 1.5))
+        tim_compressed = round(tim_free * 0.75, 4)
+
+        pedestals: list[dict[str, Any]] = []
+        if process == "cnc_alu" and heat_sources:
+            cooling_mode = "conduction_pedestal"
+            comp_by_des = {c["designator"]: c for c in components}
+            raw_peds: list[dict[str, Any]] = []
+            max_ped_bot_z = inner_z_max
+            for hs in heat_sources:
+                des = str(hs["designator"])
+                comp = comp_by_des.get(des)
+                if comp and comp.get("side", "top") == "top":
+                    b2 = comp["bbox_2d_mm"]
+                    px = (float(b2["xmin"]) + float(b2["xmax"])) / 2.0 - cx
+                    py = (float(b2["ymin"]) + float(b2["ymax"])) / 2.0 - cy
+                    pw = max(3.0, float(b2["xmax"]) - float(b2["xmin"]))
+                    pl = max(3.0, float(b2["ymax"]) - float(b2["ymin"]))
+                    comp_top_z = board_t + float(comp.get("height_mm", 0.0))
+                else:
+                    area = float(hs.get("package_top_area_mm2", 64.0))
+                    side = max(4.0, math.sqrt(area))
+                    px, py, pw, pl = 0.0, 0.0, side, side
+                    comp_top_z = board_t + max_top_z * 0.5
+                bot_z_ped = comp_top_z + tim_compressed
+                max_ped_bot_z = max(max_ped_bot_z, bot_z_ped)
+                raw_peds.append(
+                    {
+                        "designator": des,
+                        "center_cad_mm": [round(px, 4), round(py, 4)],
+                        "width_mm": round(pw, 4),
+                        "length_mm": round(pl, 4),
+                        "bottom_z_mm": round(bot_z_ped, 4),
+                        "comp_top_z_mm": round(comp_top_z, 4),
+                        "tim_compressed_mm": tim_compressed,
+                    }
+                )
+            if max_ped_bot_z > inner_z_max + 1e-9:
+                inner_z_max = max_ped_bot_z
+                top_z = round(inner_z_max - board_t - max_top_z, 4)
+                outer_z_max = inner_z_max + t_wall
+                outer_h = outer_z_max - outer_z_min
+                outer_volume = outer_w * outer_l * outer_h
+            for rp in raw_peds:
+                rp["protrusion_height_mm"] = round(max(0.0, inner_z_max - float(rp["bottom_z_mm"])), 4)
+                pedestals.append(rp)
+            vent_count = 0
+            if t_wall >= 1.5 - 1e-9 and inner_w >= 24.0:
+                fin_groove_count = max(4, min(10, int(inner_w // 8.0)))
+                fin_groove_depth_mm = 0.5
+            else:
+                fin_groove_count = 0
+                fin_groove_depth_mm = 0.0
+        elif goal == "thermal_coupled":
+            cooling_mode = "convection_vents"
+            vent_count = 4
+            fin_groove_count = 0
+            fin_groove_depth_mm = 0.0
+        else:
+            cooling_mode = "passive"
+            vent_count = 0
+            fin_groove_count = 0
+            fin_groove_depth_mm = 0.0
+
         th_res = solve_thermal_network(
             process=process,
             sources=heat_sources,
@@ -417,11 +507,11 @@ def solve_enclosure(
             shell_thickness_mm=t_wall,
             tim_k_w_mk=float(th_override.get("tim_conductivity_w_mk", 3.0)),
             tim_free_thickness_mm=tim_free,
-            tim_compressed_thickness_mm=tim_free * 0.75,
+            tim_compressed_thickness_mm=tim_compressed,
         )
-        vent_count = 4 if goal == "thermal_coupled" else 0
         thermal_solution = {
             "enabled": th_res["enabled"] or (goal == "thermal_coupled"),
+            "cooling_mode": cooling_mode,
             "ambient_temp_c": th_res["ambient_temp_c"],
             "total_power_w": th_res["total_power_w"],
             "max_shell_surface_temp_c": (
@@ -434,6 +524,9 @@ def solve_enclosure(
             "vent_slot_width_mm": 2.0 if vent_count > 0 else None,
             "vent_rib_width_mm": 2.0 if vent_count > 0 else None,
             "vent_slot_count": vent_count,
+            "fin_groove_count": fin_groove_count,
+            "fin_groove_depth_mm": fin_groove_depth_mm,
+            "pedestals": pedestals,
             "sources": th_res["sources"],
         }
         if th_res["d01_verdict"] == "fail" or th_res["d02_verdict"] == "fail":
@@ -462,6 +555,22 @@ def solve_enclosure(
             "ear_thickness_mm": max(t_wall, 2.5),
             "hole_diameter_mm": 3.4,
         }
+
+    board_edge_slots = None
+    if datum_mode == "board_edge_slot" and not screw_bosses:
+        board_edge_slots = {
+            "enabled": True,
+            "ledge_width_mm": 0.8,
+            "lower_support_height_mm": 1.0,
+            "upper_clamp_height_mm": 1.0,
+            "clamp_z_gap_mm": 0.05,
+        }
+
+    top_bottom_edge_finish = (
+        {"style": "chamfer", "size_mm": 0.5}
+        if process == "cnc_alu"
+        else {"style": "fillet", "size_mm": 0.8}
+    )
 
     outer_fillet = OUTER_FILLET_BY_PROCESS[process]
     if process == "cnc_alu":
@@ -519,6 +628,7 @@ def solve_enclosure(
             "outer_height_mm": round(outer_h, 4),
             "parting_plane_z_mm": round(parting_z, 4),
             "outer_volume_mm3": round(outer_volume, 2),
+            "top_bottom_edge_finish": top_bottom_edge_finish,
         },
         "split_lip": {
             "style": "stepped_inner_lip",
@@ -560,6 +670,7 @@ def solve_enclosure(
         "cutouts": cutouts,
         "thermal_solution": thermal_solution,
         "flange_mount": flange_mount,
+        "board_edge_slots": board_edge_slots,
         "applied_overrides": applied_overrides,
         "solver_warnings": warnings,
     }
