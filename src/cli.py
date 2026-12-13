@@ -61,6 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ext.add_argument("--out", type=Path, required=True, help="Output board_features.json path.")
     p_ext.add_argument("--envelope-box", action="store_true", help="Allow orthogonal envelope degradation (<=15% concave).")
     p_ext.add_argument("--override", type=Path, default=None, help="Optional case_override.yaml path.")
+    p_ext.add_argument("--live-cli", action="store_true", help="Query live headless lceda-pro runtime properties, DRC, and optional 3D STEP.")
+    p_ext.add_argument("--export-step", type=Path, default=None, help="With --live-cli, save exported PCBA 3D STEP to this path.")
     p_ext.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
     p_sol = subparsers.add_parser("solve", help="Solve tolerance stackup, thermal, and process constraints.")
@@ -85,6 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cad.add_argument("board_features", type=Path, help="Input board_features.json path.")
     p_cad.add_argument("shell_spec", type=Path, help="Input shell_spec.json path.")
     p_cad.add_argument("--out-dir", type=Path, required=True, help="Output directory for CAD files and run_manifest.json.")
+    p_cad.add_argument("--pcba-step", type=Path, default=None, help="Optional real PCBA STEP exported by lceda-pro to align into assembly_check.step.")
     p_cad.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
     p_ver = subparsers.add_parser("verify", help="Compute 3D boolean interference volume and verify E09 consistency.")
@@ -161,6 +164,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.project,
                 envelope_box=args.envelope_box,
                 override=ov,
+                live_cli=bool(args.live_cli),
+                export_step_path=args.export_step,
             )
             _write_json_atomic(args.out, features)
             payload = {
@@ -168,6 +173,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "status": "ok",
                 "out": str(args.out),
                 "geometry_mode": features["source"]["geometry_mode"],
+                "extraction_modes": features["source"]["extraction_modes"],
+                "step_export_path": features["source"]["step_export_path"],
                 "board_bbox_mm": features["board"]["bbox_2d_mm"],
                 "mounting_holes": len(features["mounting_holes"]),
                 "components": len(features["components"]),
@@ -224,6 +231,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.out_dir,
                 board_features_path=args.board_features,
                 shell_spec_path=args.shell_spec,
+                pcba_step_path=args.pcba_step,
             )
             payload = {
                 "command": "build-cad",

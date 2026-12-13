@@ -82,7 +82,7 @@ def test_mcp_server_end_to_end_pipeline_and_error_guard(tmp_path: Path, monkeypa
             )
         )
         assert ext["ok"] is True
-        assert ext["components_count"] == 5
+        assert ext["components_count"] == 7
 
         sol = _parse_tool_result(
             await server.call_tool(

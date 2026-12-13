@@ -1,8 +1,53 @@
 {
+  "name": "can_flange",
+  "owner_uuid": "70fdbe422b754f5088c0a554a06ba72b",
+  "creator_uuid": "70fdbe422b754f5088c0a554a06ba72b",
+  "modifier_uuid": "70fdbe422b754f5088c0a554a06ba72b",
+  "created_at": "2026-12-13 12:00:00",
+  "updated_at": "2026-12-13 12:00:00",
+  "content": "",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "",
+  "branch_uuid": "",
+  "pcb_count": 1,
   "format": "folder",
   "profile": {
+    "boards": {
+      "746ea6a68260de91": {
+        "uuid": "746ea6a68260de91",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {},
+    "sheets": {},
     "pcbs": {
-      "case3_pcb_uuid": "PCB1"
-    }
+      "fc67d40f8e136c88": {
+        "uuid": "fc67d40f8e136c88",
+        "title": "PCB1",
+        "board": "746ea6a68260de91",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1797120000000",
+        "updateTime": 1797120000000
+      }
+    },
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "70fdbe422b754f5088c0a554a06ba72b"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "",
+    "settings": {}
   }
 }

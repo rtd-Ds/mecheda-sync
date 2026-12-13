@@ -33,6 +33,7 @@ from build123d import (
     export_stl,
     extrude,
     fillet,
+    import_step,
     loft,
 )
 
@@ -370,6 +371,41 @@ def _build_pcb_assembly(
     return pcb_plate, pcb_compound
 
 
+def _load_aligned_pcba_step(pcba_step_path: Path, staging_dir: Path) -> Compound:
+    """Import an external PCBA STEP and align its substrate plate to cad_origin_policy (XY centered, bottom Z=0)."""
+    if not pcba_step_path.exists():
+        raise MechEDAError(
+            ErrorCode.ERR_CAD_EXPORT_FAILED,
+            f"Provided --pcba-step file does not exist: {pcba_step_path}",
+            details={"pcba_step_path": str(pcba_step_path)},
+        )
+    safe_in = staging_dir / "input_pcba.step"
+    shutil.copy2(pcba_step_path, safe_in)
+    imported = import_step(str(safe_in))
+    solids = list(imported.solids())
+    if not solids:
+        raise MechEDAError(
+            ErrorCode.ERR_CAD_EXPORT_FAILED,
+            f"Imported PCBA STEP contains no valid solids: {pcba_step_path}",
+            details={"pcba_step_path": str(pcba_step_path)},
+        )
+    # Substrate plate is the solid with largest XY footprint area
+    plate = max(
+        solids,
+        key=lambda s: (s.bounding_box().max.X - s.bounding_box().min.X)
+        * (s.bounding_box().max.Y - s.bounding_box().min.Y),
+    )
+    pbb = plate.bounding_box()
+    dx = -(float(pbb.min.X) + float(pbb.max.X)) / 2.0
+    dy = -(float(pbb.min.Y) + float(pbb.max.Y)) / 2.0
+    dz = -float(pbb.min.Z)
+    loc = Location((dx, dy, dz))
+    ordered = [plate.move(loc)] + [s.move(loc) for s in solids if s is not plate]
+    comp = Compound(children=ordered)
+    comp.label = "pcb_assembly"
+    return comp
+
+
 def build_enclosure_cad(
     board_features: dict[str, Any],
     shell_spec: dict[str, Any],
@@ -377,6 +413,7 @@ def build_enclosure_cad(
     *,
     board_features_path: Path | None = None,
     shell_spec_path: Path | None = None,
+    pcba_step_path: Path | None = None,
 ) -> dict[str, Any]:
     """Generate lower/upper shells and assembly STEP/STL atomically, returning run_manifest dict."""
     validate_against_schema(board_features, "board_features.schema.json")
@@ -840,8 +877,11 @@ def build_enclosure_cad(
         lower_solid.label = "lower_shell"
         upper_solid.label = "upper_shell"
 
-        # 5. PCB assembly solid & full assembly STEP
-        _, pcb_compound = _build_pcb_assembly(board_features, shell_spec)
+        # 5. PCB assembly solid & full assembly STEP (optional real PCBA STEP alignment)
+        if pcba_step_path is not None:
+            pcb_compound = _load_aligned_pcba_step(pcba_step_path, staging_dir)
+        else:
+            _, pcb_compound = _build_pcb_assembly(board_features, shell_spec)
         assembly = Compound(children=[lower_solid, upper_solid, pcb_compound])
         assembly.label = "assembly_check"
 
@@ -902,6 +942,7 @@ def build_enclosure_cad(
                     else None
                 ),
                 "eprj3_sha256": board_features["source"].get("eprj3_sha256"),
+                "pcba_step_source": str(pcba_step_path.resolve()) if pcba_step_path is not None else None,
             },
             "mesh_discretization": {
                 "linear_deflection_mm": lin_defl,

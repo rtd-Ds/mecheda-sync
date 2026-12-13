@@ -10,12 +10,12 @@
     68.9,
     15.5
   ],
-  "outer_volume_mm3": 100280.76,
+  "outer_volume_mm3": 100280.51,
   "baseline_volume_delta_pct": -8.38,
   "G0_wc_mm": 0.575,
   "G0_rss_mm": 0.475,
   "interference_volume_mm3": 0.0,
-  "e09_max_diff_mm": 0.0001,
+  "e09_max_diff_mm": 0.0,
   "rules_summary": {
     "total_rules": 29,
     "passed": 19,
@@ -28,44 +28,46 @@
   },
   "thermal_max_tj_c": 106.33,
   "thermal_case_temp_c": 54.03,
-  "writeback_status": "committed_unverified",
+  "writeback_status": "committed",
+  "writeback_drc_before": 0,
+  "writeback_drc_after": 0,
   "steps": [
     {
       "step": "extract",
       "ok": true,
-      "elapsed_s": 0.015,
-      "note": "板框 90.00×65.00 mm，4 器件，4 安装孔，2 连接器"
+      "elapsed_s": 0.008,
+      "note": "板框 90.00×65.00 mm，7 器件，4 安装孔，2 连接器"
     },
     {
       "step": "solve_baseline(3d_print_resin/standard)",
       "ok": true,
-      "elapsed_s": 0.012,
-      "note": "基线外廓 94.90×69.90×16.50 mm (体积 109453.2 mm³)"
+      "elapsed_s": 0.005,
+      "note": "基线外廓 94.90×69.90×16.50 mm (体积 109452.9 mm³)"
     },
     {
       "step": "solve(cnc_alu/thermal_coupled)",
       "ok": true,
-      "elapsed_s": 0.018,
+      "elapsed_s": 0.005,
       "note": "外廓 93.90×68.90×15.50 mm，C01 WC=0.575 / RSS=0.475 mm"
     },
     {
       "step": "build-cad",
       "ok": true,
-      "elapsed_s": 3.282,
+      "elapsed_s": 1.818,
       "note": "生成 4 个独立 CAD 工件（单件 STL + 装配 STEP）"
     },
     {
       "step": "verify",
       "ok": true,
-      "elapsed_s": 0.945,
-      "note": "status=passed，C03=0.000000 mm³，E09 max_diff=0.0001 mm，fail=0"
+      "elapsed_s": 0.659,
+      "note": "status=passed，C03=0.000000 mm³，E09 max_diff=0.0000 mm，fail=0"
     },
     {
       "step": "writeback(L1)",
       "ok": true,
-      "elapsed_s": 0.032,
-      "note": "status=committed_unverified，已生成 .bak 备份"
+      "elapsed_s": 49.6,
+      "note": "status=committed，format validate error=0，无头 DRC 0 → 0，已生成 .bak 备份"
     }
   ],
-  "generated_at": "2026-12-13T05:17:54.797245+00:00"
+  "generated_at": "2026-12-13T09:58:11.290454+00:00"
 }

@@ -3,7 +3,7 @@
 > **案例编号**：`case3_can_flange`  
 > **总验收结论**：通过 (`passed`)  
 > **工艺 / 目标**：`3d_print_nylon` / `flange_mount`（基准模式：`screw_clearance_hole`）  
-> **工具版本**：`mecheda-sync 0.1.0` | 生成时间：`2026-12-13T05:18:00.590997+00:00`
+> **工具版本**：`mecheda-sync 0.1.0` | 生成时间：`2026-12-13T09:59:03.370539+00:00`
 
 面向车载 CAN 控制节点（75×50 mm，搭载 NXP TJA1050T/CM + ST L7805CD2T-TR），采用 SLS 尼龙 PA12-HP（HDT 175°C）生成带外延安装法兰（flange_mount）的抗振壳体，并在已布线板上经授权（--allow-ripup）执行 Level 2 接口重排（将南侧诊断口 J2 沿 X 轴平移 +3.0 mm 并安全拆除局部扇出线），全链路验证零干涉与备份可追溯。
 
@@ -11,23 +11,23 @@
 
 | # | 步骤 | 结果 | 耗时 (s) | 关键输出说明 |
 | :--- | :--- | :---: | :---: | :--- |
-| 1 | `extract` | PASS | 0.01 | 板框 75.00×50.00 mm，4 器件，4 安装孔，2 连接器 |
+| 1 | `extract` | PASS | 0.01 | 板框 75.00×50.00 mm，6 器件，4 安装孔，2 连接器 |
 | 2 | `solve_baseline(3d_print_nylon/standard)` | PASS | 0.01 | 基线外廓 79.50×54.50×17.60 mm (体积 76256.4 mm³) |
-| 3 | `solve(3d_print_nylon/flange_mount)` | PASS | 0.01 | 外廓 79.50×54.50×17.60 mm，C01 WC=0.825 / RSS=0.657 mm |
-| 4 | `build-cad` | PASS | 3.30 | 生成 6 个独立 CAD 工件（单件 STL + 装配 STEP） |
-| 5 | `verify` | PASS | 2.29 | status=passed，C03=0.000000 mm³，E09 max_diff=0.0001 mm，fail=0 |
-| 6 | `writeback(L2)` | PASS | 0.05 | status=committed_unverified，已生成 .bak 备份，迁移器件 1 个 |
+| 3 | `solve(3d_print_nylon/flange_mount)` | PASS | 0.00 | 外廓 79.50×54.50×17.60 mm，C01 WC=0.825 / RSS=0.657 mm |
+| 4 | `build-cad` | PASS | 1.89 | 生成 6 个独立 CAD 工件（单件 STL + 装配 STEP） |
+| 5 | `verify` | PASS | 0.85 | status=passed，C03=0.000000 mm³，E09 max_diff=0.0000 mm，fail=0 |
+| 6 | `writeback(L2)` | PASS | 47.42 | status=committed，format validate error=0，无头 DRC 0 → 0，已生成 .bak 备份，迁移器件 1 个 |
 
 ## 二、 核心硬性验收指标
 
 | 验收项 | 规则ID | 实测值 | 门禁阈值 | 结论 |
 | :--- | :---: | :---: | :---: | :---: |
 | 3D 布尔干涉体积 | `C03` | `0.000000 mm³` | `<= 1e-6 mm³` | `PASS` |
-| 三方数值自洽最大偏差 | `E09` | `0.0001 mm` | `<= 0.01 mm` | `PASS` |
+| 三方数值自洽最大偏差 | `E09` | `0.0000 mm` | `<= 0.01 mm` | `PASS` |
 | 公差堆叠 Worst-Case / RSS | `C01` | `0.825 / 0.657 mm` | `G_safety >= 0.20 mm` | `PASS` |
 | 外壳包络尺寸 (W×L×H) | `A02/C04` | `79.50 × 54.50 × 17.60 mm` | 壁厚 `1.80 mm` | `PASS` |
 | 29 条确定性规则汇总 | `ALL` | `pass=19 / warn=0 / fail=0 / na=10` | `fail == 0` | `PASS` |
-| `.eprj3` 反向回写闭环 | `Level 2` | `committed_unverified` | 备份完整 + 格式/DRC 校验 | `PASS` |
+| `.eprj3` 反向回写闭环 | `Level 2` | `committed` (`format error=0`, `DRC 0 → 0`) | 备份完整 + 格式/DRC 校验 | `PASS` |
 
 ## 三、 方案对比（基线 vs 目标优化）
 
@@ -63,18 +63,18 @@
 
 | 候选方案 | 工艺 | 目标 | 体积 (mm³) | 壳温 / 最高结温 (°C) | 公差 G0 (mm) | 成本指数 | 状态 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| `3d_print_resin__standard` | `3d_print_resin` | `standard` | `78957.1` | `31.5 / 122.1` | `0.725` | `1.0` | **PARETO** |
+| `3d_print_resin__standard` | `3d_print_resin` | `standard` | `78957.2` | `31.5 / 122.1` | `0.725` | `1.0` | **PARETO** |
 | `3d_print_resin__compact` | `3d_print_resin` | `compact` | `—` | `—` | `—` | `—` | VETO (`A02,C04,C05`) |
-| `3d_print_resin__thermal_coupled` | `3d_print_resin` | `thermal_coupled` | `78957.1` | `31.5 / 122.1` | `0.725` | `1.0` | **PARETO** |
+| `3d_print_resin__thermal_coupled` | `3d_print_resin` | `thermal_coupled` | `78957.2` | `31.5 / 122.1` | `0.725` | `1.0` | **PARETO** |
 | `3d_print_nylon__standard` | `3d_print_nylon` | `standard` | `76256.4` | `31.6 / 104.8` | `0.825` | `1.8` | **PARETO** |
 | `3d_print_nylon__compact` | `3d_print_nylon` | `compact` | `—` | `—` | `—` | `—` | VETO (`A02,C04,C05`) |
 | `3d_print_nylon__thermal_coupled` | `3d_print_nylon` | `thermal_coupled` | `76256.4` | `31.6 / 104.8` | `0.825` | `1.8` | **PARETO** |
-| `cnc_alu__standard` | `cnc_alu` | `standard` | `72296.0` | `31.6 / 59.8` | `0.575` | `4.2` | **PARETO** |
+| `cnc_alu__standard` | `cnc_alu` | `standard` | `72296.1` | `31.6 / 59.8` | `0.575` | `4.2` | **PARETO** |
 | `cnc_alu__compact` | `cnc_alu` | `compact` | `—` | `—` | `—` | `—` | VETO (`A02,C04,C05`) |
-| `cnc_alu__thermal_coupled` | `cnc_alu` | `thermal_coupled` | `72296.0` | `31.6 / 59.8` | `0.575` | `4.2` | **PARETO** |
-| `injection_mold__standard` | `injection_mold` | `standard` | `78957.1` | `31.5 / 122.1` | `0.625` | `1.5` | VETO (`A04,A05`) |
+| `cnc_alu__thermal_coupled` | `cnc_alu` | `thermal_coupled` | `72296.1` | `31.6 / 59.8` | `0.575` | `4.2` | **PARETO** |
+| `injection_mold__standard` | `injection_mold` | `standard` | `78957.2` | `31.5 / 122.1` | `0.625` | `1.5` | VETO (`A04,A05`) |
 | `injection_mold__compact` | `injection_mold` | `compact` | `—` | `—` | `—` | `—` | VETO (`A01,C04,C05`) |
-| `injection_mold__thermal_coupled` | `injection_mold` | `thermal_coupled` | `78957.1` | `31.5 / 122.1` | `0.625` | `1.5` | VETO (`A04,A05`) |
+| `injection_mold__thermal_coupled` | `injection_mold` | `thermal_coupled` | `78957.2` | `31.5 / 122.1` | `0.625` | `1.5` | VETO (`A04,A05`) |
 
 #### 确定性否决修正台账（Veto Log）
 
@@ -91,12 +91,12 @@
 
 | 产出文件 | SHA-256（前 16 位） | 说明 |
 | :--- | :---: | :--- |
-| `assembly_check.step` | `db8646660bacdf3d...` | B-rep 体积 `29683.61 mm³` |
-| `lower_shell.step` | `2b2fced5335164dd...` | B-rep 体积 `10187.68 mm³` |
-| `lower_shell.stl` | `1dc57e65a82a1a6a...` | B-rep 体积 `10187.68 mm³`（单实体 `1`） |
-| `pcb_assembly.step` | `175fe0e68c94f928...` | B-rep 体积 `6026.33 mm³` |
-| `upper_shell.step` | `3779131b257b278d...` | B-rep 体积 `13469.60 mm³` |
-| `upper_shell.stl` | `3ace332431c5107a...` | B-rep 体积 `13469.60 mm³`（单实体 `1`） |
+| `assembly_check.step` | `7d79deb197bc0c05...` | B-rep 体积 `31169.76 mm³` |
+| `lower_shell.step` | `d1f4e22f530281c6...` | B-rep 体积 `10102.73 mm³` |
+| `lower_shell.stl` | `0f206f9f5a32e50e...` | B-rep 体积 `10102.73 mm³`（单实体 `1`） |
+| `pcb_assembly.step` | `1e5dd26bc00632ff...` | B-rep 体积 `7879.83 mm³` |
+| `upper_shell.step` | `e782f1c2175719c7...` | B-rep 体积 `13187.19 mm³` |
+| `upper_shell.stl` | `c1b325c1f836e5ce...` | B-rep 体积 `13187.19 mm³`（单实体 `1`） |
 
 ## 七、 一键复现命令
 

@@ -38,3 +38,6 @@ packages = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "live_cli: tests requiring a live desktop lceda-pro CLI bridge (auto-skipped offline/sandboxed)",
+]

@@ -129,8 +129,17 @@ def _render_evidence_markdown(
     if writeback_res is not None:
         wb_lvl = writeback_res.get("level", 1)
         wb_st = writeback_res.get("status", "unknown")
+        wb_detail = f"`{wb_st}`"
+        fmt_v = writeback_res.get("format_validate")
+        drc_b = writeback_res.get("drc_before")
+        drc_a = writeback_res.get("drc_after")
+        if isinstance(fmt_v, dict) and isinstance(drc_b, dict) and isinstance(drc_a, dict):
+            wb_detail = (
+                f"`{wb_st}` (`format error={fmt_v.get('error_count', 0)}`, "
+                f"`DRC {drc_b.get('violation_count', 0)} → {drc_a.get('violation_count', 0)}`)"
+            )
         lines.append(
-            f"| `.eprj3` 反向回写闭环 | `Level {wb_lvl}` | `{wb_st}` | 备份完整 + 格式/DRC 校验 | `PASS` |"
+            f"| `.eprj3` 反向回写闭环 | `Level {wb_lvl}` | {wb_detail} | 备份完整 + 格式/DRC 校验 | `PASS` |"
         )
 
     if baseline_spec is not None:
@@ -414,15 +423,23 @@ def run_engineering_case(
             component_moves=wb_moves,
         )
         _write_json_atomic(out_root / "writeback_result.json", writeback_res)
+        wb_note_parts = [f"status={writeback_res['status']}"]
+        fmt_v = writeback_res.get("format_validate")
+        drc_b = writeback_res.get("drc_before")
+        drc_a = writeback_res.get("drc_after")
+        if isinstance(fmt_v, dict):
+            wb_note_parts.append(f"format validate error={fmt_v.get('error_count', 0)}")
+        if isinstance(drc_b, dict) and isinstance(drc_a, dict):
+            wb_note_parts.append(f"无头 DRC {drc_b.get('violation_count', 0)} → {drc_a.get('violation_count', 0)}")
+        wb_note_parts.append("已生成 .bak 备份")
+        if wb_moves:
+            wb_note_parts.append(f"迁移器件 {len(wb_moves)} 个")
         steps.append(
             {
                 "step": f"writeback(L{wb_level})",
                 "ok": True,
                 "elapsed_s": round(time.perf_counter() - t0, 3),
-                "note": (
-                    f"status={writeback_res['status']}，已生成 .bak 备份"
-                    + (f"，迁移器件 {len(wb_moves)} 个" if wb_moves else "")
-                ),
+                "note": "，".join(wb_note_parts),
             }
         )
 
@@ -464,6 +481,16 @@ def run_engineering_case(
             else None
         ),
         "writeback_status": writeback_res["status"] if writeback_res else None,
+        "writeback_drc_before": (
+            int(writeback_res["drc_before"]["violation_count"])
+            if writeback_res and isinstance(writeback_res.get("drc_before"), dict)
+            else None
+        ),
+        "writeback_drc_after": (
+            int(writeback_res["drc_after"]["violation_count"])
+            if writeback_res and isinstance(writeback_res.get("drc_after"), dict)
+            else None
+        ),
         "steps": steps,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }

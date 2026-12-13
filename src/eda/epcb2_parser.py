@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import math
 import re
+import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,7 @@ from typing import Any
 from shapely.geometry import Polygon
 
 from mecheda import __version__
+from mecheda.eda.lceda_cli import export_live_pcba_data
 from mecheda.errors import ErrorCode, MechEDAError, WarningCode
 from mecheda.solver.rules import sha256_file, validate_against_schema, validate_case_override_dict
 
@@ -501,12 +504,66 @@ def _extract_stackup(pcb: dict[tuple[str, str], dict[str, Any]]) -> tuple[float,
     return 1.6, "default_1_6mm", 2, None
 
 
+def _extract_step_solid_heights(
+    step_path: Path,
+    board_w: float,
+    board_h: float,
+    board_t: float,
+) -> list[tuple[float, float, float, float]]:
+    """Parse exported PCBA STEP solids and return [(cx_norm_mm, cy_norm_mm, zmin_norm_mm, zmax_norm_mm)].
+
+    Normalizes STEP coordinates so the substrate plate's min-corner is at (0, 0) and bottom face is Z=0.
+    """
+    from build123d import import_step
+
+    staging = Path(tempfile.mkdtemp(prefix="mecheda_step_in_"))
+    try:
+        safe_copy = staging / "pcba.step"
+        shutil.copy2(step_path, safe_copy)
+        shape = import_step(str(safe_copy))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+    solids = list(shape.solids())
+    if not solids:
+        return []
+
+    # Identify PCB substrate plate as the solid whose XY span best matches board_w x board_h
+    plate = max(
+        solids,
+        key=lambda s: (s.bounding_box().max.X - s.bounding_box().min.X)
+        * (s.bounding_box().max.Y - s.bounding_box().min.Y),
+    )
+    pbb = plate.bounding_box()
+    dx = -float(pbb.min.X)
+    dy = -float(pbb.min.Y)
+    dz = -float(pbb.min.Z)
+
+    boxes: list[tuple[float, float, float, float]] = []
+    for s in solids:
+        if s is plate:
+            continue
+        bb = s.bounding_box()
+        w = float(bb.max.X - bb.min.X)
+        h = float(bb.max.Y - bb.min.Y)
+        z0 = float(bb.min.Z) + dz
+        z1 = float(bb.max.Z) + dz
+        if w >= board_w * 0.90 and h >= board_h * 0.90 and (z1 - z0) <= board_t * 1.3:
+            continue
+        cx = (float(bb.min.X) + float(bb.max.X)) / 2.0 + dx
+        cy = (float(bb.min.Y) + float(bb.max.Y)) / 2.0 + dy
+        boxes.append((cx, cy, z0, z1))
+    return boxes
+
+
 def extract_board_features(
     project_path: Path,
     *,
     envelope_box: bool = False,
     override: dict[str, Any] | None = None,
     lceda_cli_version: str = "epcb2_disk_offline",
+    live_cli: bool = False,
+    export_step_path: Path | None = None,
 ) -> dict[str, Any]:
     """Extract normalized board_features.json from a real .eprj3 project."""
     proj_meta, epcb2_path = resolve_epcb2_path(project_path)
@@ -514,6 +571,25 @@ def extract_board_features(
     pcb = parsed["pcb"]
     footprints = parsed["footprints"]
     devices = parsed["devices"]
+
+    live_data: dict[str, Any] | None = None
+    live_comp_by_des: dict[str, dict[str, Any]] = {}
+    extraction_modes: list[str] = ["epcb2_disk"]
+    resolved_step_path: str | None = None
+    initial_drc_cnt: int | None = None
+
+    if live_cli:
+        live_data = export_live_pcba_data(project_path, export_step_path=export_step_path)
+        lceda_cli_version = str(live_data.get("lceda_cli_version") or lceda_cli_version)
+        extraction_modes.append("cli_api")
+        if live_data.get("initial_drc_error_count") is not None:
+            initial_drc_cnt = int(live_data["initial_drc_error_count"])
+        if live_data.get("step_export_path"):
+            resolved_step_path = str(live_data["step_export_path"])
+        for lc in live_data.get("components") or []:
+            des = str(lc.get("designator") or "").strip()
+            if des:
+                live_comp_by_des[des] = lc
 
     applied_ov = validate_case_override_dict(override) if override else {}
     conn_ov_map = {c["designator"]: c for c in applied_ov.get("connectors", [])}
@@ -649,6 +725,17 @@ def extract_board_features(
                 attrs_by_parent.setdefault(pid, {})[key] = rec.get("value")
 
     # 5. Components & connector inference
+    step_solid_boxes: list[tuple[float, float, float, float]] = []
+    if resolved_step_path and Path(resolved_step_path).exists():
+        try:
+            step_solid_boxes = _extract_step_solid_heights(
+                Path(resolved_step_path), board_w, board_h, thickness_mm
+            )
+            if "step_ocp" not in extraction_modes:
+                extraction_modes.append("step_ocp")
+        except Exception:
+            step_solid_boxes = []
+
     components: list[dict[str, Any]] = []
     connectors: list[dict[str, Any]] = []
     estimated_count = 0
@@ -660,6 +747,12 @@ def extract_board_features(
         attrs.update(attrs_by_parent.get(rid, {}))
 
         designator = str(attrs.get("Designator") or rec.get("designator") or rid).strip()
+
+        live_comp = live_comp_by_des.get(designator)
+        if live_comp and isinstance(live_comp.get("other_props"), dict):
+            for lk, lv in live_comp["other_props"].items():
+                if lv is not None and str(lv).strip():
+                    attrs[lk] = lv
 
         _, fp_uuid_attr = _unpack_json_ref(attrs.get("Footprint") or rec.get("footprintId"))
         dev_name_attr, dev_uuid_attr = _unpack_json_ref(attrs.get("Device") or attrs.get("DeviceName"))
@@ -710,6 +803,18 @@ def extract_board_features(
         b2_ymax = max(c[1] for c in corners)
 
         height_mm, height_source = _resolve_height_mm(attrs, name or "", fp_name or "")
+        # Priority 1: Upgrade height from exported PCBA STEP solid matching XY center
+        if step_solid_boxes:
+            matched_h: float | None = None
+            for scx, scy, sz0, sz1 in step_solid_boxes:
+                if math.hypot(scx - cx, scy - cy) <= max(2.0, (b2_xmax - b2_xmin) * 0.5):
+                    cand_h = (sz1 - thickness_mm) if side == "top" else (-sz0)
+                    if 0.1 <= cand_h <= 100.0:
+                        matched_h = max(matched_h or 0.0, cand_h)
+            if matched_h is not None:
+                height_mm = round(matched_h, 4)
+                height_source = "step_bbox"
+
         if height_source == "estimated":
             estimated_count += 1
 
@@ -1004,11 +1109,11 @@ def extract_board_features(
             "eprj3_sha256": sha256_file(project_path),
             "extractor_version": __version__,
             "geometry_mode": geometry_mode,
-            "step_export_path": None,
+            "step_export_path": resolved_step_path,
             "idx_export_path": None,
             "extracted_at": datetime.now(timezone.utc).isoformat(),
             "lceda_cli_version": lceda_cli_version,
-            "extraction_modes": ["epcb2_disk"],
+            "extraction_modes": extraction_modes,
         },
         "coordinate_system": {
             "origin_mode": "pcb_bbox_min_corner",
@@ -1026,7 +1131,7 @@ def extract_board_features(
             "track_count": track_count,
             "via_count": via_count,
             "pour_count": pour_count,
-            "initial_drc_error_count": None,
+            "initial_drc_error_count": initial_drc_cnt,
         },
         "extraction_warnings": warnings,
     }

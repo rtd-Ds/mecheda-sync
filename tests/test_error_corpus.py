@@ -28,6 +28,13 @@ def _copy_baseline(tmp_path: Path, name: str) -> tuple[Path, Path]:
     return eprj3, epcb2
 
 
+def _append_epcb2_record(epcb2: Path, record_line: str) -> None:
+    raw = epcb2.read_text(encoding="utf-8").rstrip("\r\n")
+    if not raw.endswith("|"):
+        raw += "|"
+    epcb2.write_text(raw + "\n" + record_line.rstrip("|\r\n"), encoding="utf-8", newline="\n")
+
+
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=[c["id"] for c in CORPUS["cases"]])
 def test_interception_corpus(
     case: dict[str, Any],
@@ -60,10 +67,9 @@ def test_interception_corpus(
 
     if mutation == "fpc_substrate":
         eprj3, epcb2 = _copy_baseline(tmp_path, mutation)
-        epcb2.write_text(
-            epcb2.read_text(encoding="utf-8")
-            + '{"type":"LAYER_PHYS","id":"[\\"LAYER_PHYS\\",361]","ticket":50}||{"material":"Polyimide_FPC","thickness":5}|\n',
-            encoding="utf-8",
+        _append_epcb2_record(
+            epcb2,
+            '{"type":"LAYER_PHYS","id":"[\\"LAYER_PHYS\\",361]","ticket":9999}||{"material":"Polyimide_FPC","thickness":5}',
         )
         rc = cli_main(["extract", str(eprj3), "--out", str(tmp_path / "bf.json"), "--json"])
         err = json.loads(capsys.readouterr().err)
@@ -73,13 +79,13 @@ def test_interception_corpus(
 
     if mutation == "angled_polygon_outline":
         eprj3, epcb2 = _copy_baseline(tmp_path, mutation)
-        lines = [ln for ln in epcb2.read_text(encoding="utf-8").splitlines() if '"layerId":11' not in ln]
-        # 5-sided pentagon with angled edges
-        lines.insert(
-            2,
-            '{"type":"POLY","id":"outline_1","ticket":3}||{"layerId":11,"width":10,"path":[0,0,"L",1500,0,2000,700,1000,1400,0,1000,0,0]}|',
+        lines = [ln for ln in epcb2.read_text(encoding="utf-8").splitlines() if '"polyType":"BOARD_OUTLINE"' not in ln]
+        epcb2.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+        # 5-sided pentagon with angled edges appended to PCB main document
+        _append_epcb2_record(
+            epcb2,
+            '{"type":"POLY","id":"outline_angled","ticket":9999}||{"layerId":11,"width":10,"path":[0,0,"L",1500,0,2000,700,1000,1400,0,1000,0,0],"polyType":"BOARD_OUTLINE"}',
         )
-        epcb2.write_text("\n".join(lines) + "\n", encoding="utf-8")
         rc = cli_main(["extract", str(eprj3), "--out", str(tmp_path / "bf.json"), "--json"])
         err = json.loads(capsys.readouterr().err)
         assert rc == expected_exit
@@ -173,7 +179,11 @@ def test_interception_corpus(
 
     if mutation == "tall_component_compact_infeasible":
         eprj3, epcb2 = _copy_baseline(tmp_path, mutation)
-        txt = epcb2.read_text(encoding="utf-8").replace('"Height":"1.6mm"', '"Height":"60.0mm"')
+        txt = (
+            epcb2.read_text(encoding="utf-8")
+            .replace('"Height":"1.60mm"', '"Height":"60.0mm"')
+            .replace('"Height - Seated (Max)":"1.60mm"', '"Height - Seated (Max)":"60.0mm"')
+        )
         epcb2.write_text(txt, encoding="utf-8")
         bf = tmp_path / "bf.json"
         ss = tmp_path / "ss.json"
@@ -202,7 +212,12 @@ def test_interception_corpus(
 
     if mutation == "missing_component_height":
         eprj3, epcb2 = _copy_baseline(tmp_path, mutation)
-        txt = epcb2.read_text(encoding="utf-8").replace(',"Height":"1.6mm"', "")
+        txt = (
+            epcb2.read_text(encoding="utf-8")
+            .replace('"Height":"1.60mm",', "")
+            .replace('"Height - Seated (Max)":"1.60mm",', "")
+            .replace("-H1.60", "")
+        )
         epcb2.write_text(txt, encoding="utf-8")
         bf = tmp_path / "bf.json"
         ss = tmp_path / "ss.json"
@@ -221,8 +236,8 @@ def test_interception_corpus(
     if mutation == "interior_connector_ambiguous":
         eprj3, epcb2 = _copy_baseline(tmp_path, mutation)
         # Add an interior header J9 far from all 4 board edges
-        interior = '{"type":"COMPONENT","id":"c_j9","ticket":29}||{"layerId":1,"x":1023.62,"y":500.00,"angle":0,"attrs":{"Designator":"J9","Name":"HDR-2X5-P2.54","FootprintName":"HDR-TH_10P-P2.54","Height":"8.5mm"}}|\n'
-        epcb2.write_text(epcb2.read_text(encoding="utf-8") + interior, encoding="utf-8")
+        interior = '{"type":"COMPONENT","id":"c_j9","ticket":9999}||{"layerId":1,"x":1023.62,"y":500.00,"angle":0,"attrs":{"Designator":"J9","Name":"HDR-2X5-P2.54","FootprintName":"HDR-TH_10P-P2.54","Height":"8.5mm"}}'
+        _append_epcb2_record(epcb2, interior)
         bf = tmp_path / "bf.json"
         rc = cli_main(["extract", str(eprj3), "--out", str(bf)])
         assert rc == expected_exit

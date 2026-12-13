@@ -8,6 +8,7 @@ Follows P1 probe findings in docs/03_eprj3_probe_notes.md:
 
 from __future__ import annotations
 
+import base64
 import json
 import shutil
 import subprocess
@@ -136,8 +137,13 @@ def format_validate_file(file_path: Path, *, lenient: bool = True) -> dict[str, 
     }
 
 
-def run_headless_drc(project_path: Path, *, timeout_s: float = 90.0) -> dict[str, Any]:
-    """Open .eprj3 headless, activate first PCB, run pcb_Drc.checkDetailed(), and close session."""
+def _invoke_on_active_pcb(
+    project_path: Path,
+    pcb_js_body: str,
+    *,
+    timeout_s: float = 90.0,
+) -> Any:
+    """Open .eprj3 headless, activate first PCB canvas, execute `pcb_js_body`, and destroy session."""
     open_proc = _run_lceda(
         ["open", "--path", str(project_path.resolve()), "--headless", "true"],
         timeout_s=45.0,
@@ -166,35 +172,28 @@ def run_headless_drc(project_path: Path, *, timeout_s: float = 90.0) -> dict[str
             f"Could not extract session ID from lceda-pro open envelope: {env}",
         )
 
-    js_code = """
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-let lastState = 'unknown';
-for (let i = 0; i < 24; i++) {
-  lastState = await eda.dmt_Project.getReadyState();
-  if (lastState === 'ready') {
-    const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
-    if (Array.isArray(pcbs) && pcbs.length > 0) {
-      const pcb = pcbs[0];
-      const tabId = await eda.dmt_EditorControl.openDocument(pcb.uuid);
-      const docReady = await eda.dmt_EditorControl.waitForDocumentReady(tabId, 15000);
-      if (!docReady) {
-        throw new Error('PCB document tab failed to reach ready state within 15s');
-      }
-      await sleep(300);
-      const drc = await eda.pcb_Drc.checkDetailed({ includeGroups: true });
-      const violations = Array.isArray(drc?.violations) ? drc.violations : [];
-      return {
-        pcb_uuid: pcb.uuid,
-        pcb_name: pcb.name || 'PCB1',
-        violation_count: violations.length,
-        groups: drc?.groups || null
-      };
-    }
-  }
-  await sleep(500);
-}
-throw new Error(`Project did not reach ready state within 12s (lastState=${lastState}; check login or OFFLINE mode)`);
-"""
+    js_code = (
+        "const sleep = (ms) => new Promise(r => setTimeout(r, ms));\n"
+        "let lastState = 'unknown';\n"
+        "for (let i = 0; i < 24; i++) {\n"
+        "  lastState = await eda.dmt_Project.getReadyState();\n"
+        "  if (lastState === 'ready') {\n"
+        "    const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();\n"
+        "    if (Array.isArray(pcbs) && pcbs.length > 0) {\n"
+        "      const pcb = pcbs[0];\n"
+        "      const tabId = await eda.dmt_EditorControl.openDocument(pcb.uuid);\n"
+        "      const docReady = await eda.dmt_EditorControl.waitForDocumentReady(tabId, 15000);\n"
+        "      if (!docReady) {\n"
+        "        throw new Error('PCB document tab failed to reach ready state within 15s');\n"
+        "      }\n"
+        "      await sleep(300);\n"
+        + pcb_js_body
+        + "\n    }\n"
+        "  }\n"
+        "  await sleep(500);\n"
+        "}\n"
+        "throw new Error(`Project did not reach ready state within 12s (lastState=${lastState}; check login or OFFLINE mode)`);\n"
+    )
     code_file: Path | None = None
     try:
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
@@ -211,21 +210,15 @@ throw new Error(`Project did not reach ready state within 12s (lastState=${lastS
                 "--timeout",
                 str(int(timeout_s * 1000)),
             ],
-            timeout_s=timeout_s + 10.0,
+            timeout_s=timeout_s + 15.0,
         )
         inv_env = _parse_cli_envelope(inv.stdout)
         if inv.returncode != 0 or not inv_env or not inv_env.get("ok"):
             raise MechEDAError(
                 ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
-                f"lceda-pro invoke DRC failed (rc={inv.returncode}): {(inv.stdout + inv.stderr)[:300]}",
+                f"lceda-pro invoke failed (rc={inv.returncode}): {(inv.stdout + inv.stderr)[:300]}",
             )
-        result = inv_env.get("value")
-        if not isinstance(result, dict) or "violation_count" not in result:
-            raise MechEDAError(
-                ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
-                f"Unexpected DRC payload from lceda-pro invoke: {inv_env}",
-            )
-        return result
+        return inv_env.get("value")
     finally:
         if code_file and code_file.exists():
             try:
@@ -239,3 +232,105 @@ throw new Error(`Project did not reach ready state within 12s (lastState=${lastS
             )
         except MechEDAError:
             pass
+
+
+def run_headless_drc(project_path: Path, *, timeout_s: float = 90.0) -> dict[str, Any]:
+    """Open .eprj3 headless, activate first PCB, run pcb_Drc.checkDetailed(), and close session."""
+    pcb_body = """
+      const drc = await eda.pcb_Drc.checkDetailed({ includeGroups: true });
+      const violations = Array.isArray(drc?.violations) ? drc.violations : [];
+      return {
+        pcb_uuid: pcb.uuid,
+        pcb_name: pcb.name || 'PCB1',
+        violation_count: violations.length,
+        groups: drc?.groups || null
+      };
+"""
+    result = _invoke_on_active_pcb(project_path, pcb_body, timeout_s=timeout_s)
+    if not isinstance(result, dict) or "violation_count" not in result:
+        raise MechEDAError(
+            ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
+            f"Unexpected DRC payload from lceda-pro invoke: {result}",
+        )
+    return result
+
+
+def export_live_pcba_data(
+    project_path: Path,
+    *,
+    export_step_path: Path | None = None,
+    timeout_s: float = 120.0,
+) -> dict[str, Any]:
+    """Extract live runtime component properties, DRC count, and optional 3D STEP via headless lceda-pro."""
+    want_step = "true" if export_step_path is not None else "false"
+    pcb_body = f"""
+      const drc = await eda.pcb_Drc.checkDetailed({{ includeGroups: true }});
+      const violations = Array.isArray(drc?.violations) ? drc.violations : [];
+      const comps = await eda.pcb_PrimitiveComponent.getAll();
+      const compData = [];
+      for (const c of (Array.isArray(comps) ? comps : [])) {{
+        let other = null;
+        try {{ other = c.getState_OtherProperty ? c.getState_OtherProperty() : null; }} catch (_e) {{}}
+        let m3d = null;
+        try {{ m3d = c.getState_Model3D ? c.getState_Model3D() : null; }} catch (_e) {{}}
+        compData.push({{
+          designator: c.getState_Designator ? c.getState_Designator() : null,
+          x_mil: c.getState_X ? c.getState_X() : null,
+          y_mil: c.getState_Y ? c.getState_Y() : null,
+          rotation_deg: c.getState_Rotation ? c.getState_Rotation() : 0,
+          layer: c.getState_Layer ? c.getState_Layer() : 1,
+          other_props: other || {{}},
+          model_3d: m3d || null
+        }});
+      }}
+      let stepBase64 = null;
+      let stepError = null;
+      if ({want_step}) {{
+        try {{
+          const stepFile = await eda.pcb_ManufactureData.get3DFile('board', 'step', ['Component Model'], 'Outfit', true);
+          if (stepFile && typeof stepFile.arrayBuffer === 'function') {{
+            const ab = await stepFile.arrayBuffer();
+            const bytes = new Uint8Array(ab);
+            let bin = '';
+            const chunk = 0x8000;
+            for (let off = 0; off < bytes.length; off += chunk) {{
+              bin += String.fromCharCode.apply(null, bytes.subarray(off, off + chunk));
+            }}
+            stepBase64 = btoa(bin);
+          }} else if (typeof stepFile === 'string' && stepFile.length > 0) {{
+            stepBase64 = btoa(unescape(encodeURIComponent(stepFile)));
+          }}
+        }} catch (err) {{
+          stepError = String(err && err.message ? err.message : err);
+        }}
+      }}
+      return {{
+        pcb_uuid: pcb.uuid,
+        pcb_name: pcb.name || 'PCB1',
+        initial_drc_error_count: violations.length,
+        components: compData,
+        step_base64: stepBase64,
+        step_error: stepError
+      }};
+"""
+    doc = check_lceda_doctor()
+    result = _invoke_on_active_pcb(project_path, pcb_body, timeout_s=timeout_s)
+    if not isinstance(result, dict):
+        raise MechEDAError(
+            ErrorCode.ERR_LCEDA_CLI_UNAVAILABLE,
+            f"Unexpected live PCBA payload from lceda-pro invoke: {result}",
+        )
+
+    written_step: str | None = None
+    step_b64 = result.pop("step_base64", None)
+    if export_step_path is not None and isinstance(step_b64, str) and step_b64:
+        export_step_path.parent.mkdir(parents=True, exist_ok=True)
+        raw_bytes = base64.b64decode(step_b64)
+        tmp_step = export_step_path.with_suffix(export_step_path.suffix + ".tmp")
+        tmp_step.write_bytes(raw_bytes)
+        tmp_step.replace(export_step_path)
+        written_step = str(export_step_path.resolve())
+
+    result["step_export_path"] = written_step
+    result["lceda_cli_version"] = f"lceda-pro {doc.get('bridge_version') or 'live'}"
+    return result

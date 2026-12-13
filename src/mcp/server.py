@@ -74,6 +74,8 @@ def create_mcp_server() -> MCPServer:
         out_path: str,
         envelope_box: bool = False,
         override_path: str | None = None,
+        live_cli: bool = False,
+        export_step_path: str | None = None,
     ) -> dict[str, Any]:
         try:
             ov = load_case_override(Path(override_path)) if override_path else None
@@ -81,6 +83,8 @@ def create_mcp_server() -> MCPServer:
                 Path(project_path),
                 envelope_box=envelope_box,
                 override=ov,
+                live_cli=live_cli,
+                export_step_path=Path(export_step_path) if export_step_path else None,
             )
             out = Path(out_path)
             _write_json_atomic(out, features)
@@ -89,6 +93,8 @@ def create_mcp_server() -> MCPServer:
                 "out_path": str(out),
                 "project_name": features["source"]["project_name"],
                 "geometry_mode": features["source"]["geometry_mode"],
+                "extraction_modes": features["source"]["extraction_modes"],
+                "step_export_path": features["source"]["step_export_path"],
                 "board_bbox_mm": features["board"]["bbox_2d_mm"],
                 "components_count": len(features["components"]),
                 "mounting_holes_count": len(features["mounting_holes"]),
@@ -157,6 +163,7 @@ def create_mcp_server() -> MCPServer:
         board_features_path: str,
         shell_spec_path: str,
         out_dir: str,
+        pcba_step_path: str | None = None,
     ) -> dict[str, Any]:
         try:
             bf_p = Path(board_features_path)
@@ -168,6 +175,7 @@ def create_mcp_server() -> MCPServer:
                 out_d,
                 board_features_path=bf_p,
                 shell_spec_path=ss_p,
+                pcba_step_path=Path(pcba_step_path) if pcba_step_path else None,
             )
             return {
                 "ok": True,
