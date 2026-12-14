@@ -99,11 +99,15 @@ flowchart LR
 
 > 本机 **SolidWorks Design Premium 2026 SP0.0** 实测导入案例 2 生成的 `assembly_check.step`，执行全装配体剖面与干涉检查结果为 **「无干涉（0.00 mm³）」**；**嘉立创 EDA 专业版**客户端实测直接打开回写后的 `power_thermal.eprj3`，清晰呈现全局限高区 `MechEDA_MaxH_9.40mm`、四角八边形螺丝柱防压碎禁布环与 `U1`/`Q1` 导热凸台约束区。
 
-### 1. SolidWorks 2026 案例 2 导热凸台剖面 + 干涉检查「无干涉」实拍
+### 1. SolidWorks 2026 案例 2 导热凸台竖剖面 + 干涉检查「无干涉」实拍
 
 ![SolidWorks 案例2 导热凸台剖面与无干涉实拍](./docs/assets/sw_case2_pedestal_section_interference.png)
 
-### 2. 嘉立创 EDA 专业版打开回写工程（四角螺丝柱禁布环 + 限高区）实拍
+### 2. SolidWorks 2026 案例 2 水平剖视（四角螺丝柱 + 两端 `45°` 开孔喇叭口 + 外腰线止口）
+
+![SolidWorks 案例2 水平剖视螺丝柱与45度开孔实拍](./docs/assets/sw_case2_horizontal_boss_cutout_section.png)
+
+### 3. 嘉立创 EDA 专业版打开回写工程（四角螺丝柱禁布环 + 限高区）实拍
 
 ![嘉立创 EDA 专业版回写禁布环与限高区实拍](./docs/assets/lceda_writeback_keepout_rings.jpg)
 
