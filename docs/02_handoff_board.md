@@ -298,4 +298,4 @@
   - **案例 3 Level 2 闭环重同步 & Pareto 推荐对齐**：`runner.py` 在 Level 2 器件迁移后自动执行 `re-sync(post-L2)` 重提取重求解再生成最终 CAD/verify/SVG（确保回写后 PCB 与交付外壳南壁 `J2` 开孔 100% 对齐），Pareto 探索自动纳入当前案例目标（案例 3 图表恢复 `★ nylon/flg`）并在有热源平局时优先推荐 `thermal_coupled`；
   - **P9.4 SVG 制图与文档收口**：`svg_drawing.py` 将 Section A-A 侧壁开孔/沉台锚定回主外壁轮廓、补全下壳螺丝柱通孔与底部沉头孔虚线、将 Pareto 折线改为严格单调递减的 2D 非支配前沿（消除锯齿与零长线段）并区分中英文字宽修正图例间距；`runner.py` 报告改用动态递增中文序号；`SKILL.md` 同步更新至 P9.4 契约；三大案例重跑真机 `lceda-pro` `run-case` 刷新 `committed` 证据与 SVG，全量 `pytest` **69 passed（离线）+ 1 passed（live_cli）** 全绿。
 - **遗留问题 / 风险**：
-  - 全部代码、真机 STEP/DRC 证据、SVG 与 70 项测试已封口，仅余 P8 人工实拍截图、绑定 GitHub 公开仓推送及 3 分钟演示视频。
+  - 已完成全部代码、真机 STEP/DRC 证据、SVG 工程图、70 项全绿测试以及两张第三方权威实拍背书截图（`docs/assets/sw_case2_pedestal_section_interference.png` 与 `docs/assets/lceda_writeback_keepout_rings.jpg`，已嵌入 `README.md`）；仅余绑定 GitHub 公开仓推送及 3 分钟演示视频录制。
