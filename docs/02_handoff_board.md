@@ -299,3 +299,13 @@
   - **P9.4 SVG 制图与文档收口**：`svg_drawing.py` 将 Section A-A 侧壁开孔/沉台锚定回主外壁轮廓、补全下壳螺丝柱通孔与底部沉头孔虚线、将 Pareto 折线改为严格单调递减的 2D 非支配前沿（消除锯齿与零长线段）并区分中英文字宽修正图例间距；`runner.py` 报告改用动态递增中文序号；`SKILL.md` 同步更新至 P9.4 契约；三大案例重跑真机 `lceda-pro` `run-case` 刷新 `committed` 证据与 SVG，全量 `pytest` **69 passed（离线）+ 1 passed（live_cli）** 全绿。
 - **遗留问题 / 风险**：
   - 已完成全部代码、真机 STEP/DRC 证据、SVG 工程图、70 项全绿测试以及两张第三方权威实拍背书截图（`docs/assets/sw_case2_pedestal_section_interference.png` 与 `docs/assets/lceda_writeback_keepout_rings.jpg`，已嵌入 `README.md`）；仅余绑定 GitHub 公开仓推送及 3 分钟演示视频录制。
+
+### [2026-12-14 11:02] P8 GitHub 公开仓上线 + STEP AP214 原生工艺分色与彩色 SolidWorks 实拍升级
+- **使用模型**：Gemini 4 Neon (Medium)
+- **修改文件**：`src/cad/enclosure_builder.py`、`docs/assets/sw_case2_pedestal_section_interference.png`、`docs/assets/sw_case2_horizontal_boss_cutout_section.png`、`docs/02_handoff_board.md`
+- **完成内容**：
+  - 新建并绑定 GitHub 公开仓库 `https://github.com/rtd-Ds/mecheda-sync`，完成 `main` 分支全量历史推送；
+  - 在 `enclosure_builder.py` 新增原生 STEP AP214 工艺分色（按 `cnc_alu`/`3d_print_resin`/`3d_print_nylon`/`injection_mold` 区分上下壳配色，PCB 基板阻焊深绿、发热功率器件哑光炭黑、外部连接器黄铜金、SMD 阻容陶瓷棕），并统一采用叶子 `Part` 包装 + `_strip_step_overriding_styles` 清除 OpenCASCADE 多余 `OVER_RIDING_STYLED_ITEM`，解决 SolidWorks 2026 忽略壳体/PCB 颜色的兼容问题；
+  - 在 SolidWorks 2026 中实拍更新两张全彩色剖面背书图（纵剖面「无干涉」+ 双导热凸台 + 10 条鳍片、水平横剖面 4 螺丝柱 + 45° 开孔），回归测试全绿并同步推送至 GitHub。
+- **遗留问题 / 风险**：
+  - 仅余录制 3 分钟演示视频（发布时带 `#嘉立创EDA AI生态热身赛` 标签）并在赛事页面提交 GitHub 仓库链接与视频链接。

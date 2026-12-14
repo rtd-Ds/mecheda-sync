@@ -8,6 +8,7 @@ Coordinate system (docs/04_sw_preferences.md):
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -20,10 +21,12 @@ from build123d import (
     Axis,
     Box,
     Circle,
+    Color,
     Compound,
     Cylinder,
     Face,
     Location,
+    Part,
     Polygon as BdPolygon,
     Rectangle,
     RectangleRounded,
@@ -40,6 +43,30 @@ from build123d import (
 from mecheda import __version__
 from mecheda.errors import ErrorCode, MechEDAError
 from mecheda.solver.rules import load_constraints, sha256_file, validate_against_schema
+
+
+def _strip_step_overriding_styles(step_path: Path) -> None:
+    """Remove redundant OVER_RIDING_STYLED_ITEM refs that cause SolidWorks to drop AP214 colors."""
+    txt = step_path.read_text(encoding="utf-8", errors="ignore")
+    ov_ids = set(re.findall(r"(#\d+)\s*=\s*OVER_RIDING_STYLED_ITEM\s*\(", txt))
+    if not ov_ids:
+        return
+
+    def _clean_mdgpr(match: re.Match[str]) -> str:
+        prefix, items_str, suffix = match.group(1), match.group(2), match.group(3)
+        items = [tok.strip() for tok in items_str.split(",") if tok.strip()]
+        kept = [tok for tok in items if tok not in ov_ids]
+        if not kept:
+            return match.group(0)
+        return f"{prefix}{','.join(kept)}{suffix}"
+
+    cleaned = re.sub(
+        r"(MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION\s*\(\s*''\s*,\s*\()([^)]*)(\))",
+        _clean_mdgpr,
+        txt,
+    )
+    if cleaned != txt:
+        step_path.write_text(cleaned, encoding="utf-8")
 
 
 def _rounded_box(width: float, length: float, height: float, radius: float, z_min: float) -> Solid:
@@ -353,7 +380,18 @@ def _build_pcb_assembly(
         hole_cyl = Cylinder(hr, bt + 2.0).move(Location((hx, hy, bt / 2.0)))
         pcb_plate = pcb_plate - hole_cyl
 
-    parts: list[Any] = [pcb_plate]
+    pcb_plate_part = Part() + pcb_plate
+    pcb_plate_part.label = "pcb_substrate"
+    pcb_plate_part.color = Color(0.11, 0.44, 0.22)
+
+    tsol = shell_spec.get("thermal_solution") or {}
+    thermal_des = {
+        str(p.get("designator", ""))
+        for p in (tsol.get("sources") or []) + (tsol.get("pedestals") or [])
+        if p.get("designator")
+    }
+
+    parts: list[Any] = [pcb_plate_part]
     for comp in board_features.get("components", []):
         b3 = comp["bbox_3d_mm"]
         dx = float(b3["xmax"]) - float(b3["xmin"])
@@ -364,7 +402,16 @@ def _build_pcb_assembly(
         cx = (float(b3["xmin"]) + float(b3["xmax"])) / 2.0 + shift_x
         cy = (float(b3["ymin"]) + float(b3["ymax"])) / 2.0 + shift_y
         cz = (float(b3["zmin"]) + float(b3["zmax"])) / 2.0
-        parts.append(Box(dx, dy, dz).move(Location((cx, cy, cz))))
+        cbox = Box(dx, dy, dz).move(Location((cx, cy, cz)))
+        des = str(comp.get("designator", "comp"))
+        cbox.label = des
+        if comp.get("is_connector"):
+            cbox.color = Color(0.84, 0.70, 0.30)  # Metallic brass/gold connector housing
+        elif des in thermal_des:
+            cbox.color = Color(0.14, 0.15, 0.18)  # Matte black high-power IC / MOSFET
+        else:
+            cbox.color = Color(0.58, 0.42, 0.24)  # Ceramic brown SMD passive
+        parts.append(cbox)
 
     pcb_compound = Compound(children=parts)
     pcb_compound.label = "pcb_assembly"
@@ -898,15 +945,29 @@ def build_enclosure_cad(
 
         lower_solid = lower_solids[0]
         upper_solid = upper_solids[0]
-        lower_solid.label = "lower_shell"
-        upper_solid.label = "upper_shell"
+        lower_part = Part() + lower_solid
+        upper_part = Part() + upper_solid
+        lower_part.label = "lower_shell"
+        upper_part.label = "upper_shell"
+        _shell_palette: dict[str, tuple[Color, Color]] = {
+            "cnc_alu": (Color(0.24, 0.30, 0.38), Color(0.68, 0.76, 0.86)),
+            "3d_print_resin": (Color(0.46, 0.54, 0.64), Color(0.88, 0.89, 0.91)),
+            "3d_print_nylon": (Color(0.22, 0.24, 0.28), Color(0.46, 0.50, 0.55)),
+            "injection_mold": (Color(0.30, 0.34, 0.40), Color(0.84, 0.86, 0.89)),
+        }
+        lower_col, upper_col = _shell_palette.get(
+            process,
+            (Color(0.35, 0.40, 0.48), Color(0.80, 0.83, 0.87)),
+        )
+        lower_part.color = lower_col
+        upper_part.color = upper_col
 
         # 5. PCB assembly solid & full assembly STEP (optional real PCBA STEP alignment)
         if aligned_external_pcb is not None:
             pcb_compound = aligned_external_pcb
         else:
             _, pcb_compound = _build_pcb_assembly(board_features, shell_spec)
-        assembly = Compound(children=[lower_solid, upper_solid, pcb_compound])
+        assembly = Compound(children=[lower_part, upper_part, pcb_compound])
         assembly.label = "assembly_check"
 
         # 6. Export into staging directory first (atomic commit to out_dir on success)
@@ -915,13 +976,14 @@ def build_enclosure_cad(
         ang_defl = 0.1
 
         for name, shape, vol in (
-            ("lower_shell.step", lower_solid, float(lower_solid.volume)),
-            ("upper_shell.step", upper_solid, float(upper_solid.volume)),
+            ("lower_shell.step", lower_part, float(lower_solid.volume)),
+            ("upper_shell.step", upper_part, float(upper_solid.volume)),
             ("pcb_assembly.step", pcb_compound, float(pcb_compound.volume)),
             ("assembly_check.step", assembly, float(assembly.volume)),
         ):
             sp = staging_dir / name
             export_step(shape, str(sp))
+            _strip_step_overriding_styles(sp)
             staged_files.append((name, sp, vol, None))
 
         if export_policy.get("require_separate_single_body_stl"):
