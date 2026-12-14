@@ -323,13 +323,21 @@ def export_live_pcba_data(
 
     written_step: str | None = None
     step_b64 = result.pop("step_base64", None)
-    if export_step_path is not None and isinstance(step_b64, str) and step_b64:
-        export_step_path.parent.mkdir(parents=True, exist_ok=True)
-        raw_bytes = base64.b64decode(step_b64)
-        tmp_step = export_step_path.with_suffix(export_step_path.suffix + ".tmp")
-        tmp_step.write_bytes(raw_bytes)
-        tmp_step.replace(export_step_path)
-        written_step = str(export_step_path.resolve())
+    step_err = result.get("step_error")
+    if export_step_path is not None:
+        if isinstance(step_b64, str) and step_b64:
+            export_step_path.parent.mkdir(parents=True, exist_ok=True)
+            raw_bytes = base64.b64decode(step_b64)
+            tmp_step = export_step_path.with_suffix(export_step_path.suffix + ".tmp")
+            tmp_step.write_bytes(raw_bytes)
+            tmp_step.replace(export_step_path)
+            written_step = str(export_step_path.resolve())
+        else:
+            raise MechEDAError(
+                ErrorCode.ERR_CAD_EXPORT_FAILED,
+                f"lceda-pro --export-step failed to export PCBA STEP to '{export_step_path}': {step_err or 'empty STEP payload'}",
+                details={"export_step_path": str(export_step_path), "step_error": step_err},
+            )
 
     result["step_export_path"] = written_step
     result["lceda_cli_version"] = f"lceda-pro {doc.get('bridge_version') or 'live'}"

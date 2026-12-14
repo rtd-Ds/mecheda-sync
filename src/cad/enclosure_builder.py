@@ -371,8 +371,16 @@ def _build_pcb_assembly(
     return pcb_plate, pcb_compound
 
 
-def _load_aligned_pcba_step(pcba_step_path: Path, staging_dir: Path) -> Compound:
-    """Import an external PCBA STEP and align its substrate plate to cad_origin_policy (XY centered, bottom Z=0)."""
+def _load_aligned_pcba_step(
+    pcba_step_path: Path,
+    staging_dir: Path,
+    *,
+    expected_board_t_mm: float = 1.6,
+) -> tuple[Compound, float]:
+    """Import an external PCBA STEP and align its substrate plate to cad_origin_policy (XY centered, bottom Z=0).
+
+    Returns `(aligned_compound, aligned_plate_zmax_mm)`.
+    """
     if not pcba_step_path.exists():
         raise MechEDAError(
             ErrorCode.ERR_CAD_EXPORT_FAILED,
@@ -389,9 +397,15 @@ def _load_aligned_pcba_step(pcba_step_path: Path, staging_dir: Path) -> Compound
             f"Imported PCBA STEP contains no valid solids: {pcba_step_path}",
             details={"pcba_step_path": str(pcba_step_path)},
         )
-    # Substrate plate is the solid with largest XY footprint area
+    # Substrate plate is the largest XY solid whose Z thickness is consistent with board_t
+    thick_candidates = [
+        s for s in solids
+        if abs((float(s.bounding_box().max.Z) - float(s.bounding_box().min.Z)) - expected_board_t_mm)
+        <= max(0.5, expected_board_t_mm * 0.4)
+    ]
+    pool = thick_candidates or solids
     plate = max(
-        solids,
+        pool,
         key=lambda s: (s.bounding_box().max.X - s.bounding_box().min.X)
         * (s.bounding_box().max.Y - s.bounding_box().min.Y),
     )
@@ -399,11 +413,12 @@ def _load_aligned_pcba_step(pcba_step_path: Path, staging_dir: Path) -> Compound
     dx = -(float(pbb.min.X) + float(pbb.max.X)) / 2.0
     dy = -(float(pbb.min.Y) + float(pbb.max.Y)) / 2.0
     dz = -float(pbb.min.Z)
+    plate_zmax = float(pbb.max.Z) + dz
     loc = Location((dx, dy, dz))
     ordered = [plate.move(loc)] + [s.move(loc) for s in solids if s is not plate]
     comp = Compound(children=ordered)
     comp.label = "pcb_assembly"
-    return comp
+    return comp, plate_zmax
 
 
 def build_enclosure_cad(
@@ -629,11 +644,20 @@ def build_enclosure_cad(
                     slot = Box(v_w, slot_len, t_wall + 4.0).move(Location((sx, 0.0, outer_z_max - t_wall / 2.0)))
                     upper = upper - slot
 
+        # Pre-load optional external PCBA STEP so upper screw boss seat clears mil-rounding skin thickness
+        board_t = float(enc["board_thickness_mm"])
+        aligned_external_pcb: Compound | None = None
+        boss_seat_z = board_t
+        if pcba_step_path is not None:
+            aligned_external_pcb, ext_plate_zmax = _load_aligned_pcba_step(
+                pcba_step_path, staging_dir, expected_board_t_mm=board_t
+            )
+            boss_seat_z = max(board_t, ext_plate_zmax + 0.001)
+
         # 3. Screw bosses & true 45.0-deg right-triangular stiffening ribs (with component-safe near-wall bridging)
         bosses = shell_spec["fastening"]["screw_bosses"]
-        board_t = float(enc["board_thickness_mm"])
         upper_rib_clip = _rounded_box(
-            inner_w + 0.6, inner_l + 0.6, inner_z_max - board_t + 0.3, r_inner + 0.3, board_t
+            inner_w + 0.6, inner_l + 0.6, inner_z_max - boss_seat_z + 0.3, r_inner + 0.3, boss_seat_z
         )
         lower_rib_clip = _rounded_box(
             inner_w + 0.6, inner_l + 0.6, max(0.5, 0.0 - inner_z_min + 0.3), r_inner + 0.3, inner_z_min - 0.3
@@ -727,7 +751,7 @@ def build_enclosure_cad(
                 ).move(Location((bx, by, outer_z_min - 0.1)))
                 lower = lower - cbore_cyl
 
-            upper_boss_h = inner_z_max - board_t
+            upper_boss_h = inner_z_max - boss_seat_z
             if upper_boss_h > 0.5:
                 u_od = float(boss["upper_od_mm"])
                 u_id = float(boss["upper_id_mm"])
@@ -735,7 +759,7 @@ def build_enclosure_cad(
                     u_od / 2.0,
                     upper_boss_h + 0.2,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
-                ).move(Location((bx, by, board_t)))
+                ).move(Location((bx, by, boss_seat_z)))
                 upper = upper + u_boss
 
                 if rib_cnt >= 4 and upper_boss_h > 2.5 and rib_t >= 0.5:
@@ -878,8 +902,8 @@ def build_enclosure_cad(
         upper_solid.label = "upper_shell"
 
         # 5. PCB assembly solid & full assembly STEP (optional real PCBA STEP alignment)
-        if pcba_step_path is not None:
-            pcb_compound = _load_aligned_pcba_step(pcba_step_path, staging_dir)
+        if aligned_external_pcb is not None:
+            pcb_compound = aligned_external_pcb
         else:
             _, pcb_compound = _build_pcb_assembly(board_features, shell_spec)
         assembly = Compound(children=[lower_solid, upper_solid, pcb_compound])

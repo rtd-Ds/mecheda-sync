@@ -158,6 +158,83 @@ def test_p93_live_cli_step_height_upgrade_and_pcba_step_assembly(
     assert rules["B04"]["verdict"] == "pass"
 
 
+def test_p941_pcba_step_split_half_cylinder_and_skin_thickness_and_export_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lock P9.4.1 fixes: lceda-pro 180-deg split hole faces, 51nm mil-rounding skin, 1mil kerf, and export error."""
+    from mecheda.eda.lceda_cli import export_live_pcba_data
+    from mecheda.errors import ErrorCode
+
+    # 1. Verify export_live_pcba_data raises ERR_CAD_EXPORT_FAILED if --export-step fails in JS
+    monkeypatch.setattr("mecheda.eda.lceda_cli.check_lceda_doctor", lambda: {"available": True, "bridge_version": "4.1.126"})
+    monkeypatch.setattr(
+        "mecheda.eda.lceda_cli._invoke_on_active_pcb",
+        lambda *_a, **_kw: {
+            "pcb_uuid": "p1",
+            "pcb_name": "PCB1",
+            "initial_drc_error_count": 0,
+            "components": [],
+            "step_base64": None,
+            "step_error": "mock get3DFile failure",
+        },
+    )
+    with pytest.raises(MechEDAError) as exc_info:
+        export_live_pcba_data(
+            REPO_ROOT / "examples" / "case1_compact_mcu" / "project" / "compact_mcu.eprj3",
+            export_step_path=tmp_path / "missing.step",
+        )
+    assert exc_info.value.code == ErrorCode.ERR_CAD_EXPORT_FAILED
+
+    # 2. Verify real-like STEP with 1-mil board kerf (0.0253mm), +0.00005mm mil-rounding thickness,
+    #    and split half-cylinder hole faces passes BOTH C03 and E09!
+    proj = REPO_ROOT / "examples" / "case1_compact_mcu" / "project" / "compact_mcu.eprj3"
+    bf = extract_board_features(proj)
+    bf_path = tmp_path / "bf.json"
+    bf_path.write_text(json.dumps(bf, indent=2), encoding="utf-8")
+    spec = solve_enclosure(bf, process="3d_print_resin", goal="compact", source_board_sha256=sha256_file(bf_path))
+    ss_path = tmp_path / "ss.json"
+    ss_path.write_text(json.dumps(spec, indent=2), encoding="utf-8")
+
+    bw = bf["board"]["bbox_2d_mm"]["xmax"]
+    bh = bf["board"]["bbox_2d_mm"]["ymax"]
+    bt = bf["board"]["thickness_mm"]
+    # Simulate lceda-pro 0.5 mil/side kerf inset & +0.00005 mm mil-rounding thickness
+    kerf = 0.0127
+    plate: Any = Box(bw - 2 * kerf, bh - 2 * kerf, bt + 0.00005, align=(Align.MIN, Align.MIN, Align.MIN)).move(
+        Location((kerf, kerf, 0.0))
+    )
+    for h in bf["mounting_holes"]:
+        hx, hy = h["center_mm"]
+        hr = h["diameter_mm"] / 2.0
+        # Split each hole into two 180-deg cylindrical half-faces (matching lceda-pro STEP output)
+        cut_a = Cylinder(hr, bt + 2.0) & Box(hr * 4, hr * 2, bt + 4.0, align=(Align.CENTER, Align.MIN, Align.CENTER))
+        cut_b = Cylinder(hr, bt + 2.0) & Box(hr * 4, hr * 2, bt + 4.0, align=(Align.CENTER, Align.MAX, Align.CENTER))
+        plate = plate - cut_a.move(Location((hx, hy, bt / 2.0))) - cut_b.move(Location((hx, hy, bt / 2.0)))
+
+    parts: list[Any] = [plate]
+    for c in bf["components"]:
+        b3 = c["bbox_3d_mm"]
+        dx, dy, dz = b3["xmax"] - b3["xmin"], b3["ymax"] - b3["ymin"], b3["zmax"] - b3["zmin"]
+        ccx, ccy = (b3["xmin"] + b3["xmax"]) / 2.0, (b3["ymin"] + b3["ymax"]) / 2.0
+        ccz = bt + 0.00005 + dz / 2.0
+        parts.append(Box(dx, dy, dz).move(Location((ccx, ccy, ccz))))
+
+    step_p = tmp_path / "lceda_like_pcba.step"
+    export_step(Compound(children=parts), str(step_p))
+
+    cad_dir = tmp_path / "cad_ext"
+    build_enclosure_cad(bf, spec, cad_dir, board_features_path=bf_path, shell_spec_path=ss_path, pcba_step_path=step_p)
+    rep = verify_build_artifacts(cad_dir / "run_manifest.json", bf_path, ss_path)
+    assert rep["overall_status"] == "passed"
+    assert rep["interference_check"]["passed"] is True
+    assert rep["interference_check"]["total_interference_volume_mm3"] <= 1e-6
+    assert rep["tripartite_consistency"]["passed"] is True
+    pitch_f = next(f for f in rep["tripartite_consistency"]["fields"] if f["field"] == "mounting_hole_pitch")
+    assert pitch_f["passed"] is True
+    assert pitch_f["max_diff_mm"] <= 0.01
+
+
 @pytest.mark.live_cli
 def test_p93_live_lceda_format_validate_zero_errors() -> None:
     if os.environ.get("MECHEDA_RUN_LIVE_CLI") != "1":

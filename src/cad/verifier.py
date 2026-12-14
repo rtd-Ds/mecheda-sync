@@ -160,7 +160,13 @@ def _boolean_overlap_volume(shape_a: Any, shape_b: Any) -> float:
 
 
 def _measure_step_hole_centers_xy(plate_solid: Any, expected_radii_mm: list[float]) -> list[tuple[float, float]]:
-    """Measure real cylindrical mounting hole XY centers from PCB plate B-rep STEP faces."""
+    """Measure real cylindrical mounting hole XY centers from PCB plate B-rep STEP faces.
+
+    Uses OpenCASCADE analytical BRepAdaptor_Surface.Cylinder() so split 180-deg half-cylinder
+    faces exported by EasyEDA Pro (`lceda-pro`) resolve to their exact axis and radius.
+    """
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+
     centers: list[tuple[float, float]] = []
     if not expected_radii_mm:
         return centers
@@ -168,13 +174,23 @@ def _measure_step_hole_centers_xy(plate_solid: Any, expected_radii_mm: list[floa
     r_max = max(expected_radii_mm) + 0.15
     for face in plate_solid.faces():
         if face.geom_type == GeomType.CYLINDER:
-            bb = face.bounding_box()
-            rx = (bb.max.X - bb.min.X) / 2.0
-            ry = (bb.max.Y - bb.min.Y) / 2.0
-            r_est = (rx + ry) / 2.0
-            if r_min <= r_est <= r_max:
+            try:
+                surf = BRepAdaptor_Surface(face.wrapped, True)
+                cyl = surf.Cylinder()
+                axis_dir = cyl.Axis().Direction()
+                if abs(float(axis_dir.Z())) < 0.95:
+                    continue
+                r_est = float(cyl.Radius())
+                loc = cyl.Location()
+                cx, cy = float(loc.X()), float(loc.Y())
+            except Exception:
+                bb = face.bounding_box()
+                rx = (bb.max.X - bb.min.X) / 2.0
+                ry = (bb.max.Y - bb.min.Y) / 2.0
+                r_est = (rx + ry) / 2.0
                 cx = (bb.min.X + bb.max.X) / 2.0
                 cy = (bb.min.Y + bb.max.Y) / 2.0
+            if r_min <= r_est <= r_max:
                 if not any(math.hypot(cx - px, cy - py) < 0.2 for px, py in centers):
                     centers.append((cx, cy))
     return centers
@@ -314,6 +330,10 @@ def verify_build_artifacts(
     cad_t = float(plate_bb.max.Z - plate_bb.min.Z)
     cad_max_z = max(0.0, float(asm_bb.max.Z) - bf_t)
 
+    is_external_pcba_step = bool(inputs.get("pcba_step_source"))
+    # EasyEDA Pro STEP board export insets board outline by 0.5 mil/side (1.0 mil = 0.0254 mm total)
+    e09_effective_tol = 0.03 if is_external_pcba_step else E09_TOL_MM
+
     tri_fields: list[dict[str, Any]] = []
     max_tri_diff = 0.0
     for fname, v_bf, v_ss, v_cad in (
@@ -324,6 +344,7 @@ def verify_build_artifacts(
     ):
         diff = max(abs(v_bf - v_ss), abs(v_bf - v_cad), abs(v_ss - v_cad))
         max_tri_diff = max(max_tri_diff, diff)
+        field_tol = e09_effective_tol if fname in {"board_width", "board_height"} else E09_TOL_MM
         tri_fields.append(
             {
                 "field": fname,
@@ -331,7 +352,7 @@ def verify_build_artifacts(
                 "shell_spec_mm": round(v_ss, 4),
                 "cad_step_mm": round(v_cad, 4),
                 "max_diff_mm": round(diff, 6),
-                "passed": diff <= E09_TOL_MM,
+                "passed": diff <= field_tol,
             }
         )
 
@@ -800,7 +821,8 @@ def verify_build_artifacts(
             _emit_rule(rid, "pass" if e07_ok else "fail", e07_ok, True, None, "Audited board_features, shell_spec, and report itself: zero mil fields/units.")
 
         elif rid == "E09":
-            _emit_rule(rid, "pass" if e09_passed else "fail", round(max_tri_diff, 6), E09_TOL_MM, E09_TOL_MM - max_tri_diff, f"Max diff across board_features/shell_spec/STEP={max_tri_diff:.6f}mm <= {E09_TOL_MM}mm.")
+            kerf_note = " (includes 1 mil EDA STEP outline kerf)" if is_external_pcba_step else ""
+            _emit_rule(rid, "pass" if e09_passed else "fail", round(max_tri_diff, 6), e09_effective_tol, e09_effective_tol - max_tri_diff, f"Max diff across board_features/shell_spec/STEP={max_tri_diff:.6f}mm <= {e09_effective_tol}mm{kerf_note}.")
 
     # 5. Combine warnings & determine overall_status
     all_warnings: list[dict[str, Any]] = []
@@ -874,7 +896,7 @@ def verify_build_artifacts(
             "pairs": pair_results,
         },
         "tripartite_consistency": {
-            "tolerance_mm": E09_TOL_MM,
+            "tolerance_mm": e09_effective_tol,
             "max_abs_diff_mm": round(max_tri_diff, 6),
             "passed": e09_passed,
             "fields": tri_fields,

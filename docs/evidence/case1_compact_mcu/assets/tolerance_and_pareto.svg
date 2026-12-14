@@ -105,7 +105,6 @@
 <text x="690.0" y="123.5" text-anchor="end" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" fill="#64748b">0.89</text>
 <text x="961.0" y="477.0" text-anchor="middle" font-family="'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', Arial, sans-serif" font-size="10.5" fill="#475569">外壳外包络体积 (cm³)  ← 越小越优</text>
 <text x="646.0" y="282.5" text-anchor="middle" transform="rotate(-90 646.0 282.5)" font-family="'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', Arial, sans-serif" font-size="10.5" fill="#475569">单边公差半间隙 G0 (mm)  ← 越低越优</text>
-<polyline points="787.9,390.8 829.3,278.4 893.5,332.1" fill="none" stroke="#10b981" stroke-width="2.0" stroke-dasharray="5,3"/>
 <circle cx="1134.1" cy="236.1" r="4.8" fill="#64748b" stroke="#334155" stroke-width="1.1"/>
 <text x="1124.1" y="228.1" text-anchor="end" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#475569">resin/std</text>
 <polygon points="893.5,321.6 896.3,328.2 903.5,328.8 898.1,333.6 899.7,340.6 893.5,336.9 887.3,340.6 889.0,333.6 883.5,328.8 890.7,328.2" fill="#f59e0b" stroke="#065f46" stroke-width="1.5"/>
@@ -113,11 +112,11 @@
 <circle cx="1085.5" cy="174.2" r="4.8" fill="#64748b" stroke="#334155" stroke-width="1.1"/>
 <text x="1075.5" y="166.2" text-anchor="end" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#475569">nylon/std</text>
 <circle cx="829.3" cy="278.4" r="6.0" fill="#10b981" stroke="#064e3b" stroke-width="1.4"/>
-<text x="839.3" y="270.4" text-anchor="start" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#047857">nylon/cmp</text>
+<text x="839.3" y="270.4" text-anchor="start" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#047857">nylon/cmp [成本1.8x]</text>
 <circle cx="1014.9" cy="328.9" r="4.8" fill="#64748b" stroke="#334155" stroke-width="1.1"/>
 <text x="1024.9" y="320.9" text-anchor="start" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#475569">cnc_alu/std</text>
 <circle cx="787.9" cy="390.8" r="6.0" fill="#10b981" stroke="#064e3b" stroke-width="1.4"/>
-<text x="797.9" y="382.8" text-anchor="start" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#047857">cnc_alu/cmp</text>
+<text x="797.9" y="382.8" text-anchor="start" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#047857">cnc_alu/cmp [成本4.2x]</text>
 <line x1="1128.6" y1="292.5" x2="1139.6" y2="303.5" stroke="#dc2626" stroke-width="2.2"/>
 <line x1="1139.6" y1="292.5" x2="1128.6" y2="303.5" stroke="#dc2626" stroke-width="2.2"/>
 <text x="1124.1" y="290.0" text-anchor="end" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#b91c1c">mold/std [A04,A05]</text>

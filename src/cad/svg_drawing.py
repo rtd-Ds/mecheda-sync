@@ -633,12 +633,25 @@ def render_orthographic_section_svg(
                 f'<polygon points="{_poly_pts(rib_pts)}" fill="{upper_fill}" fill-opacity="0.65" '
                 f'stroke="{upper_stroke}" stroke-width="0.9"/>'
             )
-        # Lower standoff & clearance bore
+        # Lower standoff, through clearance bore & bottom counterbore
+        cbore_d = float(boss.get("cbore_dia_mm", l_id + 1.8))
+        cbore_dep = max(0.0, t_wall - 1.2)
         if inner_z_min < 0.0:
             svg.append(
                 f'<rect x="{sx(bx - l_od / 2.0):.1f}" y="{sz(0.0):.1f}" width="{l_od * sx_sec:.1f}" '
                 f'height="{(0.0 - inner_z_min) * sz_sec:.1f}" fill="{lower_fill}" fill-opacity="0.65" '
                 f'stroke="{lower_stroke}" stroke-width="1.0" stroke-dasharray="3,2"/>'
+            )
+        svg.append(
+            f'<rect x="{sx(bx - l_id / 2.0):.1f}" y="{sz(0.0):.1f}" width="{l_id * sx_sec:.1f}" '
+            f'height="{(0.0 - outer_z_min) * sz_sec:.1f}" fill="#ffffff" fill-opacity="0.82" '
+            f'stroke="#64748b" stroke-width="0.75" stroke-dasharray="2,2"/>'
+        )
+        if cbore_dep >= 0.4:
+            svg.append(
+                f'<rect x="{sx(bx - cbore_d / 2.0):.1f}" y="{sz(outer_z_min + cbore_dep):.1f}" '
+                f'width="{cbore_d * sx_sec:.1f}" height="{cbore_dep * sz_sec:.1f}" '
+                f'fill="#ffffff" fill-opacity="0.90" stroke="#475569" stroke-width="0.8" stroke-dasharray="2,1.5"/>'
             )
         svg.append(
             f'<line x1="{sx(bx):.1f}" y1="{sz(outer_z_max) - 4:.1f}" x2="{sx(bx):.1f}" y2="{sz(outer_z_min) + 4:.1f}" '
@@ -690,7 +703,7 @@ def render_orthographic_section_svg(
                 f'text-anchor="middle" font-family="{MONO_FONT}" font-size="8.8" font-weight="700" fill="#0f172a">{_esc(des)}</text>'
             )
 
-    # 2h. Side wall cutouts on west/east faces (showing 45-deg flare & optional overmold recess)
+    # 2h. Side wall cutouts on west/east faces (anchored cleanly to main outer wall profile, never floating)
     for cut in shell_spec.get("cutouts") or []:
         face = cut["access_face"]
         if face not in ("west", "east"):
@@ -698,24 +711,27 @@ def render_orthographic_section_svg(
         zc = float(cut["center_on_face_cad_mm"][1])
         ch_c = float(cut["cutout_height_mm"])
         flare = float(cut.get("entry_chamfer_mm", 0.40))
-        z_lo, z_hi = zc - ch_c / 2.0, zc + ch_c / 2.0
+        z_lo = max(outer_z_min + ch_sz + 0.2, zc - ch_c / 2.0)
+        z_hi = min(outer_z_max - ch_sz - 0.2, zc + ch_c / 2.0)
+        z_lo_fl = max(outer_z_min + ch_sz, z_lo - flare)
+        z_hi_fl = min(outer_z_max - ch_sz, z_hi + flare)
         if face == "west":
-            x_in, x_out = -inner_w / 2.0, -(outer_w / 2.0 + delta_out)
+            x_in, x_out = -inner_w / 2.0, -outer_w / 2.0
             flare_pts = [
                 (x_in, z_lo),
                 (x_out + flare, z_lo),
-                (x_out, z_lo - flare),
-                (x_out, z_hi + flare),
+                (x_out, z_lo_fl),
+                (x_out, z_hi_fl),
                 (x_out + flare, z_hi),
                 (x_in, z_hi),
             ]
         else:
-            x_in, x_out = inner_w / 2.0, (outer_w / 2.0 + delta_out)
+            x_in, x_out = inner_w / 2.0, outer_w / 2.0
             flare_pts = [
                 (x_in, z_lo),
                 (x_out - flare, z_lo),
-                (x_out, z_lo - flare),
-                (x_out, z_hi + flare),
+                (x_out, z_lo_fl),
+                (x_out, z_hi_fl),
                 (x_out - flare, z_hi),
                 (x_in, z_hi),
             ]
@@ -724,15 +740,18 @@ def render_orthographic_section_svg(
         )
         recess = cut.get("overmold_recess_mm")
         if isinstance(recess, dict) and recess.get("enabled"):
-            r_dep = float(recess["depth_mm"])
+            r_dep = min(float(recess["depth_mm"]), max(0.3, t_wall - 0.6))
             r_h = float(recess["height_mm"])
             r_zc = float((recess.get("center_on_face_cad_mm") or [0.0, zc])[1])
-            rx0 = -(outer_w / 2.0 + delta_out) if face == "west" else (outer_w / 2.0 - r_dep)
-            svg.append(
-                f'<rect x="{sx(rx0):.1f}" y="{sz(r_zc + r_h / 2.0):.1f}" '
-                f'width="{(r_dep + delta_out) * sx_sec:.1f}" height="{r_h * sz_sec:.1f}" '
-                f'fill="#fef2f2" fill-opacity="0.7" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="2,1.5"/>'
-            )
+            rz_lo = max(outer_z_min + ch_sz + 0.3, r_zc - r_h / 2.0)
+            rz_hi = min(outer_z_max - ch_sz - 0.3, r_zc + r_h / 2.0)
+            if rz_hi > rz_lo + 0.5:
+                rx0 = -outer_w / 2.0 if face == "west" else (outer_w / 2.0 - r_dep)
+                svg.append(
+                    f'<rect x="{sx(rx0):.1f}" y="{sz(rz_hi):.1f}" '
+                    f'width="{r_dep * sx_sec:.1f}" height="{(rz_hi - rz_lo) * sz_sec:.1f}" '
+                    f'fill="#fef2f2" fill-opacity="0.72" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="2,1.5"/>'
+                )
 
     # 2i. Smart engineering callouts on Section A-A
     # Top callout: thermal pedestals & fins OR vent slots OR compact clearance
@@ -828,7 +847,8 @@ def render_orthographic_section_svg(
     for fill_c, strk_c, lbl in legend_items:
         svg.append(f'<rect x="{lx:.1f}" y="{ly:.1f}" width="16" height="12" rx="2" fill="{fill_c}" stroke="{strk_c}" stroke-width="1.1"/>')
         svg.append(f'<text x="{lx + 22:.1f}" y="{ly + 10:.1f}" font-family="{FONT_FAMILY}" font-size="11" fill="#1e293b">{_esc(lbl)}</text>')
-        lx += 22.0 + len(lbl) * 9.8 + 18.0
+        lbl_px = sum((11.4 if ord(ch) > 127 else 6.4) for ch in lbl)
+        lx += 22.0 + lbl_px + 20.0
 
     svg.append("</svg>")
     return "\n".join(svg)
@@ -992,6 +1012,29 @@ def render_tolerance_and_pareto_svg(
     plottable = [c for c in cands if isinstance(c.get("objectives"), dict)]
     null_vetoed = [c for c in cands if not isinstance(c.get("objectives"), dict)]
 
+    # Guarantee the active case solution is always present for ★ marker rendering
+    if not any(c.get("candidate_id") == target_cand_id for c in plottable):
+        th_spec = shell_spec.get("thermal_solution") or {}
+        srcs_spec = th_spec.get("sources") or []
+        amb_c = float(th_spec.get("ambient_temp_c", 25.0))
+        tj_spec = max((float(s["t_junction_est_c"]) for s in srcs_spec), default=amb_c)
+        plottable.append(
+            {
+                "candidate_id": target_cand_id,
+                "process": shell_spec["process"],
+                "goal": shell_spec["goal"],
+                "feasible": True,
+                "on_pareto_front": True,
+                "veto_rule_ids": [],
+                "objectives": {
+                    "outer_volume_mm3": float(shell_spec["enclosure"]["outer_volume_mm3"]),
+                    "max_t_junction_c": tj_spec,
+                    "G0_selected_mm": g0_sel,
+                    "relative_cost_index": 1.0,
+                },
+            }
+        )
+
     # Decide Y axis: max_t_junction_c if thermal varies (> 1C), else G0_selected_mm
     tj_vals = [float(c["objectives"]["max_t_junction_c"]) for c in plottable]
     use_thermal_y = bool(tj_vals) and (max(tj_vals) - min(tj_vals) > 1.0)
@@ -1063,16 +1106,24 @@ def render_tolerance_and_pareto_svg(
                 f'<text x="{px0 + pw_plot - 6:.1f}" y="{y_lim - 5:.1f}" text-anchor="end" font-family="{FONT_FAMILY}" font-size="9.5" font-weight="700" fill="#dc2626">D01 结温红线 (125°C) 以上判否决</text>'
             )
 
-        # Pareto frontier curve connecting feasible Pareto candidates
-        pareto_pts = sorted(
-            [c for c in plottable if c.get("on_pareto_front")],
+        # True 2D non-dominated Pareto curve in the plotted (Volume, y_key) projection:
+        # strictly decreasing Y as X increases (avoids misleading sawtooth from hidden 4D cost axis
+        # and avoids zero-length or duplicate-vertex polylines).
+        feas_2d_sorted = sorted(
+            [c for c in plottable if c.get("feasible")],
             key=lambda c: (float(c["objectives"]["outer_volume_mm3"]), float(c["objectives"][y_key])),
         )
-        if len(pareto_pts) >= 2:
-            poly_s = " ".join(
-                f"{mx(float(c['objectives']['outer_volume_mm3']) / 1000.0):.1f},{my(float(c['objectives'][y_key])):.1f}"
-                for c in pareto_pts
-            )
+        front_2d_coords: list[tuple[float, float]] = []
+        best_y_so_far = float("inf")
+        for c in feas_2d_sorted:
+            vx = float(c["objectives"]["outer_volume_mm3"]) / 1000.0
+            vy = float(c["objectives"][y_key])
+            if vy < best_y_so_far - 1e-4:
+                if not front_2d_coords or math.hypot(mx(vx) - front_2d_coords[-1][0], my(vy) - front_2d_coords[-1][1]) >= 3.0:
+                    front_2d_coords.append((mx(vx), my(vy)))
+                best_y_so_far = vy
+        if len(front_2d_coords) >= 2:
+            poly_s = " ".join(f"{px_v:.1f},{py_v:.1f}" for px_v, py_v in front_2d_coords)
             svg.append(f'<polyline points="{poly_s}" fill="none" stroke="#10b981" stroke-width="2.0" stroke-dasharray="5,3"/>')
 
         # Deduplicate overlapping coordinates into groups for crisp labels
@@ -1150,7 +1201,8 @@ def render_tolerance_and_pareto_svg(
                 )
                 p_nm = proc_short.get(rep["process"], rep["process"])
                 g_nm = goal_short.get(rep["goal"], rep["goal"])
-                lbl = f"{p_nm}/{g_nm}"
+                cost_v = float((rep.get("objectives") or {}).get("relative_cost_index", 1.0))
+                lbl = f"{p_nm}/{g_nm}" + (f" (×{len(grp)})" if len(grp) > 1 else "") + f" [成本{cost_v:.1f}x]"
                 lbl_col = "#047857"
             else:
                 svg.append(

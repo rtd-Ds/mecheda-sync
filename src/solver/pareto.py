@@ -335,7 +335,15 @@ def explore_pareto_candidates(
                 for i in range(4)
             )
 
-        recommended_id = min(pareto_front_ids, key=_norm_score)
+        def _rec_key(cid: str) -> tuple[float, int, int]:
+            c_obj = next(c for c in front_cands if c["candidate_id"] == cid)
+            goal_prio = (
+                0 if (has_heat_sources and c_obj["goal"] == "thermal_coupled")
+                else (1 if c_obj["goal"] == "standard" else 2)
+            )
+            return (round(_norm_score(cid), 9), goal_prio, pareto_front_ids.index(cid))
+
+        recommended_id = min(pareto_front_ids, key=_rec_key)
 
     return {
         "schema_version": "1.0.0",

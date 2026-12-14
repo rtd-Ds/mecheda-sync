@@ -52,13 +52,19 @@ def test_p94_case2_generates_valid_orthographic_thermal_pedestal_and_pareto_svgs
         assert "RSS" in pareto_txt
         assert "D01" in pareto_txt
         assert "cnc_alu" in pareto_txt
+        assert "★ cnc_alu/thm" in pareto_txt
+        # Zero-length degenerate polyline must not appear when only 1 feasible 2D point exists
+        assert "<polyline" not in pareto_txt
 
         rep_txt = (base / "report.md").read_text(encoding="utf-8")
         assert "./assets/enclosure_orthographic_section.svg" in rep_txt
         assert "./assets/tolerance_and_pareto.svg" in rep_txt
+        assert "cnc_alu__thermal_coupled" in rep_txt
 
 
 def test_p94_case1_and_case3_svg_drawings_are_valid_xml(tmp_path: Path) -> None:
+    import json
+
     for case_dir in ("case1_compact_mcu", "case3_can_flange"):
         out_dir = tmp_path / case_dir
         summary = run_engineering_case(
@@ -71,3 +77,19 @@ def test_p94_case1_and_case3_svg_drawings_are_valid_xml(tmp_path: Path) -> None:
             txt = (out_dir / "assets" / fname).read_text(encoding="utf-8")
             root = ET.fromstring(txt)
             assert root.tag.endswith("svg")
+
+        pareto_svg = (out_dir / "assets" / "tolerance_and_pareto.svg").read_text(encoding="utf-8")
+        # Both Case 1 and Case 3 must always show the ★ selected solution star marker
+        assert "★ " in pareto_svg
+
+        if case_dir == "case1_compact_mcu":
+            rep_txt = (out_dir / "report.md").read_text(encoding="utf-8")
+            for num in ("## 一、", "## 二、", "## 三、", "## 四、", "## 五、", "## 六、", "## 七、"):
+                assert num in rep_txt
+        if case_dir == "case3_can_flange":
+            # Verify Level 2 relocation re-synced final shell_spec cutout by +3.0 mm
+            ss = json.loads((out_dir / "shell_spec.json").read_text(encoding="utf-8"))
+            j2_cut = next(c for c in ss["cutouts"] if c["designator"] == "J2")
+            assert abs(float(j2_cut["center_on_face_cad_mm"][0]) - 3.0) < 0.05
+            assert any(st["step"] == "re-sync(post-L2)" for st in summary["steps"])
+            assert "★ nylon/flg" in pareto_svg

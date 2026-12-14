@@ -4,7 +4,7 @@
 <rect x="10" y="10" width="1260" height="52" rx="8" fill="#0f172a"/>
 <rect x="10" y="42" width="1260" height="20" fill="#0f172a"/>
 <text x="26" y="34" font-family="'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', Arial, sans-serif" font-size="16" font-weight="700" fill="#f8fafc">MechEDA-Sync 量化求解看板 · C01 公差堆叠瀑布图 &amp; 4 维 Pareto 多工艺前沿</text>
-<text x="26" y="53" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="11" fill="#94a3b8">case3_can_flange | datum=screw_clearance_hole | WC=0.825mm / RSS=0.657mm | 候选 12 项 (可行 6 / 否决 6)</text>
+<text x="26" y="53" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="11" fill="#94a3b8">case3_can_flange | datum=screw_clearance_hole | WC=0.825mm / RSS=0.657mm | 候选 16 项 (可行 9 / 否决 7)</text>
 <rect x="24.0" y="74.0" width="588.0" height="462.0" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
 <text x="40.0" y="98.0" font-family="'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a">C01 分基准公差堆叠瀑布（Worst-Case vs RSS）</text>
 <rect x="40.0" y="110.0" width="556.0" height="44" rx="5" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
@@ -108,13 +108,12 @@
 <rect x="698.0" y="120.0" width="526.0" height="98.7" fill="#fee2e2" fill-opacity="0.32"/>
 <line x1="698.0" y1="218.7" x2="1224.0" y2="218.7" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="5,3"/>
 <text x="1218.0" y="213.7" text-anchor="end" font-family="'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', Arial, sans-serif" font-size="9.5" font-weight="700" fill="#dc2626">D01 结温红线 (125°C) 以上判否决</text>
-<polyline points="810.8,402.7 810.8,402.7 989.4,275.8 989.4,275.8 1111.2,226.8 1111.2,226.8" fill="none" stroke="#10b981" stroke-width="2.0" stroke-dasharray="5,3"/>
 <circle cx="1111.2" cy="226.8" r="6.0" fill="#10b981" stroke="#064e3b" stroke-width="1.4"/>
-<text x="1101.2" y="218.8" text-anchor="end" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#047857">resin/std</text>
-<circle cx="989.4" cy="275.8" r="6.0" fill="#10b981" stroke="#064e3b" stroke-width="1.4"/>
-<text x="999.4" y="267.8" text-anchor="start" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#047857">nylon/std</text>
+<text x="1101.2" y="218.8" text-anchor="end" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#047857">resin/std (×6) [成本1.0x]</text>
+<polygon points="989.4,265.3 992.2,271.9 999.4,272.5 994.0,277.3 995.6,284.3 989.4,280.6 983.2,284.3 984.8,277.3 979.4,272.5 986.6,271.9" fill="#f59e0b" stroke="#065f46" stroke-width="1.5"/>
+<text x="999.4" y="267.8" text-anchor="start" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="700" fill="#065f46">★ nylon/flg (76.3cm³, 104.8°C)</text>
 <circle cx="810.8" cy="402.7" r="6.0" fill="#10b981" stroke="#064e3b" stroke-width="1.4"/>
-<text x="820.8" y="394.7" text-anchor="start" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#047857">cnc_alu/std</text>
+<text x="820.8" y="394.7" text-anchor="start" font-family="'Cascadia Mono', 'Consolas', 'Courier New', monospace" font-size="9.5" font-weight="600" fill="#047857">cnc_alu/std (×3) [成本4.2x]</text>
 <rect x="644.0" y="496.0" width="596.0" height="28" rx="4" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="0.9"/>
 <text x="654.0" y="514.0" font-family="'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', Arial, sans-serif" font-size="10.2" fill="#0f172a"><tspan fill="#d97706" font-weight="700">★ 选定方案</tspan>   <tspan fill="#10b981" font-weight="700">● Pareto 前沿</tspan>   <tspan fill="#dc2626" font-weight="700">× 确定性规则否决</tspan>   <tspan fill="#64748b">| 另 4 项几何不可行已拦截</tspan></text>
 </svg>

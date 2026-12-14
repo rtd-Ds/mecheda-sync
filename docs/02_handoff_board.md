@@ -289,3 +289,13 @@
 - **遗留问题 / 风险**：
   - 全部代码、真机 DRC 证据、SVG 工程图与测试基线均已完成；仅余人工实拍截图（SolidWorks 案例 2 导热凸台剖面 `0.00 mm³` 干涉图 + 嘉立创 EDA 客户端螺丝柱禁布环图）、GitHub 公开仓 `git remote add origin && git push` 及 3 分钟演示视频录制。
 - **下一窗口建议**：用 **`Gemini 4 Hydrogen (Medium)`** 协助整理最终 **P8 收官**（嵌入 `docs/assets/` 实拍截图、校验 GitHub 公开仓渲染效果并编写 3 分钟演示视频逐镜脚本）。
+
+### [2026-12-14 09:20] P9.4.1 红队复核 9 项缺陷全量闭环
+- **使用模型**：Gemini 4 Carbon (High)（红队审计）→ Gemini 4 Neon (High)（修复、真机刷新证据与测试）
+- **修改文件**：`src/cad/{verifier,enclosure_builder,svg_drawing}.py`、`src/eda/{lceda_cli,epcb2_parser}.py`、`src/solver/pareto.py`、`src/runner.py`、`SKILL.md`、`docs/evidence/case{1_compact_mcu,2_power_thermal,3_can_flange}/{report.md,case_summary.json,assets/*.svg}`、`tests/{test_authentic_and_live_cli,test_svg_drawing}.py`、`docs/02_handoff_board.md`
+- **完成内容**：
+  - **P9.3 真机 STEP 闭环修复**：① `verifier.py::_measure_step_hole_centers_xy` 升级为 `OCP.BRepAdaptor_Surface.Cylinder()` 解析圆柱轴线提取，精准识别 `lceda-pro` 导出的 180° 拆分半圆柱孔；② `enclosure_builder.py` 对齐外部 `--pcba-step` 时按基板实测顶面微调上柱起建高度（消除 `51 nm` mil 舍入薄层重叠，实测真机 `pcba.step` `C03 = 0.0`）；③ `verifier.py` 对外部 EDA STEP 兼容 `1 mil (0.0254 mm)` 轮廓内缩（`E09` 全过）；④ `lceda_cli.py` 在 `--export-step` 导出失败时显式抛 `ERR_CAD_EXPORT_FAILED` 杜绝静默成功；⑤ `epcb2_parser.py` 改用 2D 包围盒包含匹配 STEP 实体并按板厚过滤基板；
+  - **案例 3 Level 2 闭环重同步 & Pareto 推荐对齐**：`runner.py` 在 Level 2 器件迁移后自动执行 `re-sync(post-L2)` 重提取重求解再生成最终 CAD/verify/SVG（确保回写后 PCB 与交付外壳南壁 `J2` 开孔 100% 对齐），Pareto 探索自动纳入当前案例目标（案例 3 图表恢复 `★ nylon/flg`）并在有热源平局时优先推荐 `thermal_coupled`；
+  - **P9.4 SVG 制图与文档收口**：`svg_drawing.py` 将 Section A-A 侧壁开孔/沉台锚定回主外壁轮廓、补全下壳螺丝柱通孔与底部沉头孔虚线、将 Pareto 折线改为严格单调递减的 2D 非支配前沿（消除锯齿与零长线段）并区分中英文字宽修正图例间距；`runner.py` 报告改用动态递增中文序号；`SKILL.md` 同步更新至 P9.4 契约；三大案例重跑真机 `lceda-pro` `run-case` 刷新 `committed` 证据与 SVG，全量 `pytest` **69 passed（离线）+ 1 passed（live_cli）** 全绿。
+- **遗留问题 / 风险**：
+  - 全部代码、真机 STEP/DRC 证据、SVG 与 70 项测试已封口，仅余 P8 人工实拍截图、绑定 GitHub 公开仓推送及 3 分钟演示视频。

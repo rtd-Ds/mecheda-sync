@@ -509,8 +509,8 @@ def _extract_step_solid_heights(
     board_w: float,
     board_h: float,
     board_t: float,
-) -> list[tuple[float, float, float, float]]:
-    """Parse exported PCBA STEP solids and return [(cx_norm_mm, cy_norm_mm, zmin_norm_mm, zmax_norm_mm)].
+) -> list[tuple[float, float, float, float, float, float]]:
+    """Parse exported PCBA STEP solids and return [(xmin, ymin, xmax, ymax, zmin, zmax)] normalized to board frame.
 
     Normalizes STEP coordinates so the substrate plate's min-corner is at (0, 0) and bottom face is Z=0.
     """
@@ -528,9 +528,15 @@ def _extract_step_solid_heights(
     if not solids:
         return []
 
-    # Identify PCB substrate plate as the solid whose XY span best matches board_w x board_h
+    # Identify PCB substrate plate: largest XY footprint among solids matching board_t thickness
+    thick_candidates = [
+        s for s in solids
+        if abs((float(s.bounding_box().max.Z) - float(s.bounding_box().min.Z)) - board_t)
+        <= max(0.5, board_t * 0.4)
+    ]
+    pool = thick_candidates or solids
     plate = max(
-        solids,
+        pool,
         key=lambda s: (s.bounding_box().max.X - s.bounding_box().min.X)
         * (s.bounding_box().max.Y - s.bounding_box().min.Y),
     )
@@ -539,20 +545,20 @@ def _extract_step_solid_heights(
     dy = -float(pbb.min.Y)
     dz = -float(pbb.min.Z)
 
-    boxes: list[tuple[float, float, float, float]] = []
+    boxes: list[tuple[float, float, float, float, float, float]] = []
     for s in solids:
         if s is plate:
             continue
         bb = s.bounding_box()
-        w = float(bb.max.X - bb.min.X)
-        h = float(bb.max.Y - bb.min.Y)
+        x0 = float(bb.min.X) + dx
+        y0 = float(bb.min.Y) + dy
+        x1 = float(bb.max.X) + dx
+        y1 = float(bb.max.Y) + dy
         z0 = float(bb.min.Z) + dz
         z1 = float(bb.max.Z) + dz
-        if w >= board_w * 0.90 and h >= board_h * 0.90 and (z1 - z0) <= board_t * 1.3:
+        if (x1 - x0) >= board_w * 0.90 and (y1 - y0) >= board_h * 0.90 and (z1 - z0) <= board_t * 1.3:
             continue
-        cx = (float(bb.min.X) + float(bb.max.X)) / 2.0 + dx
-        cy = (float(bb.min.Y) + float(bb.max.Y)) / 2.0 + dy
-        boxes.append((cx, cy, z0, z1))
+        boxes.append((x0, y0, x1, y1, z0, z1))
     return boxes
 
 
@@ -725,7 +731,7 @@ def extract_board_features(
                 attrs_by_parent.setdefault(pid, {})[key] = rec.get("value")
 
     # 5. Components & connector inference
-    step_solid_boxes: list[tuple[float, float, float, float]] = []
+    step_solid_boxes: list[tuple[float, float, float, float, float, float]] = []
     if resolved_step_path and Path(resolved_step_path).exists():
         try:
             step_solid_boxes = _extract_step_solid_heights(
@@ -803,11 +809,20 @@ def extract_board_features(
         b2_ymax = max(c[1] for c in corners)
 
         height_mm, height_source = _resolve_height_mm(attrs, name or "", fp_name or "")
-        # Priority 1: Upgrade height from exported PCBA STEP solid matching XY center
+        # Priority 1: Upgrade height from exported PCBA STEP solid matching component 2D footprint box
         if step_solid_boxes:
             matched_h: float | None = None
-            for scx, scy, sz0, sz1 in step_solid_boxes:
-                if math.hypot(scx - cx, scy - cy) <= max(2.0, (b2_xmax - b2_xmin) * 0.5):
+            pad_tol = 0.35
+            for sx0, sy0, sx1, sy1, sz0, sz1 in step_solid_boxes:
+                scx = (sx0 + sx1) / 2.0
+                scy = (sy0 + sy1) / 2.0
+                in_comp_box = (b2_xmin - pad_tol <= scx <= b2_xmax + pad_tol) and (
+                    b2_ymin - pad_tol <= scy <= b2_ymax + pad_tol
+                )
+                comp_in_solid = (sx0 - pad_tol <= cx <= sx1 + pad_tol) and (
+                    sy0 - pad_tol <= cy <= sy1 + pad_tol
+                )
+                if in_comp_box or comp_in_solid:
                     cand_h = (sz1 - thickness_mm) if side == "top" else (-sz0)
                     if 0.1 <= cand_h <= 100.0:
                         matched_h = max(matched_h or 0.0, cand_h)

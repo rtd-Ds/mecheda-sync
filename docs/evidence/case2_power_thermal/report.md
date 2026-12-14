@@ -3,7 +3,7 @@
 > **案例编号**：`case2_power_thermal`  
 > **总验收结论**：通过 (`passed`)  
 > **工艺 / 目标**：`cnc_alu` / `thermal_coupled`（基准模式：`screw_clearance_hole`）  
-> **工具版本**：`mecheda-sync 0.1.0` | 生成时间：`2026-12-13T10:11:42.282360+00:00`
+> **工具版本**：`mecheda-sync 0.1.0` | 生成时间：`2026-12-14T01:24:03.908853+00:00`
 
 面向功率驱动模块（90×65 mm，搭载 ST L7805CD2T-TR D²PAK U1=2.0W 与功率 MOSFET Q1=1.5W，总功耗 3.50W），对比光敏树脂基线（触发 9000R HDT 46°C 软化与结温超 150°C 否决），切换至 CNC 6061 铝合金壳体，由内顶导热凸台精确压紧 Laird Tflex 300 导热硅胶垫（k=1.2 W/(m·K)、25% 压缩率）配合外顶盲槽散热鳍片，联立求解动态表面积热阻网络（D01/D02/D03/E02）并完成 Level 1 螺丝柱禁布环与导热凸台局部限高回写。
 
@@ -11,12 +11,12 @@
 
 | # | 步骤 | 结果 | 耗时 (s) | 关键输出说明 |
 | :--- | :--- | :---: | :---: | :--- |
-| 1 | `extract` | PASS | 0.02 | 板框 90.00×65.00 mm，7 器件，4 安装孔，2 连接器 |
+| 1 | `extract` | PASS | 0.01 | 板框 90.00×65.00 mm，7 器件，4 安装孔，2 连接器 |
 | 2 | `solve_baseline(3d_print_resin/standard)` | PASS | 0.01 | 基线外廓 94.90×69.90×16.50 mm (体积 109452.9 mm³) |
 | 3 | `solve(cnc_alu/thermal_coupled)` | PASS | 0.01 | 外廓 93.90×68.90×15.50 mm，C01 WC=0.575 / RSS=0.475 mm |
-| 4 | `build-cad` | PASS | 5.90 | 生成 4 个独立 CAD 工件（单件 STL + 装配 STEP） |
-| 5 | `verify` | PASS | 2.14 | status=passed，C03=0.000000 mm³，E09 max_diff=0.0000 mm，fail=0 |
-| 6 | `writeback(L1)` | PASS | 49.60 | status=committed，format validate error=0，无头 DRC 0 → 0，已生成 .bak 备份 |
+| 4 | `build-cad` | PASS | 1.85 | 生成 4 个独立 CAD 工件（单件 STL + 装配 STEP） |
+| 5 | `verify` | PASS | 0.66 | status=passed，C03=0.000000 mm³，E09 max_diff=0.0000 mm，fail=0 |
+| 6 | `writeback(L1)` | PASS | 49.11 | status=committed，format validate error=0，无头 DRC 0 → 0，已生成 .bak 备份 |
 
 ## 二、 核心硬性验收指标
 
@@ -51,7 +51,7 @@
 | `U1` | `2.00` | `87.91` | `125.0` | `+37.09` | `25.0%` |
 | `Q1` | `1.50` | `106.33` | `150.0` | `+43.67` | `25.0%` |
 
-## 工程制图与量化可视化（自动生成矢量 SVG）
+## 五、 工程制图与量化可视化（自动生成矢量 SVG）
 
 ### 外壳俯视图与 Z 向中心剖面图（Section A-A）
 
@@ -62,11 +62,11 @@
 ![C01公差堆叠与多工艺Pareto前沿](./assets/tolerance_and_pareto.svg)
 
 
-## 五、 多工艺候选横评与 AI 否决修正台账
+## 六、 多工艺候选横评与 AI 否决修正台账
 
 
 - 评估深度：`analytical_solver_screening` | 候选总数：`12` | 可行解：`2` | 确定性否决：`10` | 4 维 Pareto 前沿：`2`
-- 推荐均衡前沿解（4 维等权 Min-Max 归一化）：`cnc_alu__standard`
+- 推荐均衡前沿解（4 维等权 Min-Max 归一化）：`cnc_alu__thermal_coupled`
 
 | 候选方案 | 工艺 | 目标 | 体积 (mm³) | 壳温 / 最高结温 (°C) | 公差 G0 (mm) | 成本指数 | 状态 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -98,16 +98,16 @@
 | `injection_mold__compact` | `D01, E02, A04, A05` | Junction/case temperature limit exceeded (max T_j=222.13C). Thermal derating margin < 15.0C. Analytical pre-check: parametric generator builds 0.0 deg vertical sidewalls (injection_mold requires >= 1.0 deg outer / >= 0.5 deg inner draft). | Switch to 'cnc_alu' with goal='thermal_coupled' (conduction_pedestal + TIM pad + blind fin grooves) to eliminate plastic HDT softening and reduce junction temperature. |
 | `injection_mold__thermal_coupled` | `D01, E02, A04, A05` | Junction/case temperature limit exceeded (max T_j=293.62C). Thermal derating margin < 15.0C. Analytical pre-check: parametric generator builds 0.0 deg vertical sidewalls (injection_mold requires >= 1.0 deg outer / >= 0.5 deg inner draft). | Switch to 'cnc_alu' with goal='thermal_coupled' (conduction_pedestal + TIM pad + blind fin grooves) to eliminate plastic HDT softening and reduce junction temperature. |
 
-## 六、 交付文件与 SHA-256 血缘追踪
+## 七、 交付文件与 SHA-256 血缘追踪
 
 | 产出文件 | SHA-256（前 16 位） | 说明 |
 | :--- | :---: | :--- |
-| `assembly_check.step` | `32d34633985ddf06...` | B-rep 体积 `37888.80 mm³` |
-| `lower_shell.step` | `afa20202763b96e0...` | B-rep 体积 `11582.80 mm³` |
-| `pcb_assembly.step` | `2939afef07f11f27...` | B-rep 体积 `11522.53 mm³` |
-| `upper_shell.step` | `f22cdd1f614e79a8...` | B-rep 体积 `14783.47 mm³` |
+| `assembly_check.step` | `e58a50be27795b3d...` | B-rep 体积 `37888.80 mm³` |
+| `lower_shell.step` | `a7519daa6cc36e4c...` | B-rep 体积 `11582.80 mm³` |
+| `pcb_assembly.step` | `fffbf86f9d42ed1a...` | B-rep 体积 `11522.53 mm³` |
+| `upper_shell.step` | `4a6bf6aeb958c019...` | B-rep 体积 `14783.47 mm³` |
 
-## 七、 一键复现命令
+## 八、 一键复现命令
 
 ```bash
 mecheda run-case examples/case2_power_thermal/case.yaml --out-dir out/case2_power_thermal

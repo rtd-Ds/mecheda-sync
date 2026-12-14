@@ -98,9 +98,18 @@ def _render_evidence_markdown(
     if desc:
         lines.extend([desc, ""])
 
+    _CN_NUMS = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+    sec_idx = 0
+
+    def _sec(heading: str) -> str:
+        nonlocal sec_idx
+        num = _CN_NUMS[sec_idx] if sec_idx < len(_CN_NUMS) else str(sec_idx + 1)
+        sec_idx += 1
+        return f"## {num}、 {heading}"
+
     lines.extend(
         [
-            "## 一、 流水线执行步骤与耗时",
+            _sec("流水线执行步骤与耗时"),
             "",
             "| # | 步骤 | 结果 | 耗时 (s) | 关键输出说明 |",
             "| :--- | :--- | :---: | :---: | :--- |",
@@ -115,7 +124,7 @@ def _render_evidence_markdown(
     lines.extend(
         [
             "",
-            "## 二、 核心硬性验收指标",
+            _sec("核心硬性验收指标"),
             "",
             "| 验收项 | 规则ID | 实测值 | 门禁阈值 | 结论 |",
             "| :--- | :---: | :---: | :---: | :---: |",
@@ -153,7 +162,7 @@ def _render_evidence_markdown(
         lines.extend(
             [
                 "",
-                "## 三、 方案对比（基线 vs 目标优化）",
+                _sec("方案对比（基线 vs 目标优化）"),
                 "",
                 f"| 指标 | 基线方案 (`{b_label}`) | 目标方案 (`{t_label}`) | 变化量 |",
                 "| :--- | :---: | :---: | :---: |",
@@ -195,7 +204,7 @@ def _render_evidence_markdown(
         lines.extend(
             [
                 "",
-                "## 四、 热耦合网络求解结果（`D01` / `D02` / `D03` / `E02`）",
+                _sec("热耦合网络求解结果（`D01` / `D02` / `D03` / `E02`）"),
                 "",
                 f"- 环境温度 `T_ambient`：`{float(thermal.get('ambient_temp_c', 25.0)):.1f} °C`{a_conv_desc}",
                 f"- 共享外壳壁温 `T_shell_outer`：`{float(thermal.get('max_shell_surface_temp_c', 25.0)):.2f} °C`（总功耗 `{float(thermal.get('total_power_w', 0.0)):.2f} W`）",
@@ -218,7 +227,7 @@ def _render_evidence_markdown(
         lines.extend(
             [
                 "",
-                "## 附加结构：车载/工控外延安装法兰",
+                _sec("附加结构：车载/工控外延安装法兰"),
                 "",
                 f"- 外延宽度：`{float(flange.get('ear_width_mm', 0.0)):.2f} mm` | 法兰长度：`{float(flange.get('ear_length_mm', 0.0)):.2f} mm` | 法兰厚度：`{float(flange.get('ear_thickness_mm', 0.0)):.2f} mm` | 固定孔径：`{float(flange.get('hole_diameter_mm', 0.0)):.2f} mm`",
             ]
@@ -228,7 +237,7 @@ def _render_evidence_markdown(
         lines.extend(
             [
                 "",
-                "## 工程制图与量化可视化（自动生成矢量 SVG）",
+                _sec("工程制图与量化可视化（自动生成矢量 SVG）"),
                 "",
             ]
         )
@@ -252,7 +261,7 @@ def _render_evidence_markdown(
             )
 
     if pareto_report is not None:
-        lines.extend(["", "## 五、 多工艺候选横评与 AI 否决修正台账", ""])
+        lines.extend(["", _sec("多工艺候选横评与 AI 否决修正台账"), ""])
         # Strip leading H3 from render_pareto_markdown since we have H2 above
         pm_lines = render_pareto_markdown(pareto_report).splitlines()
         if pm_lines and pm_lines[0].startswith("### "):
@@ -262,7 +271,7 @@ def _render_evidence_markdown(
     lines.extend(
         [
             "",
-            "## 六、 交付文件与 SHA-256 血缘追踪",
+            _sec("交付文件与 SHA-256 血缘追踪"),
             "",
             "| 产出文件 | SHA-256（前 16 位） | 说明 |",
             "| :--- | :---: | :--- |",
@@ -278,7 +287,7 @@ def _render_evidence_markdown(
     lines.extend(
         [
             "",
-            "## 七、 一键复现命令",
+            _sec("一键复现命令"),
             "",
             "```bash",
             f"mecheda run-case examples/{case_id}/case.yaml --out-dir out/{case_id}",
@@ -387,6 +396,84 @@ def run_engineering_case(
         }
     )
 
+    wb_cfg = cfg.get("writeback") or {}
+    wb_enabled = bool(wb_cfg.get("enabled", False))
+    wb_level = int(wb_cfg.get("level", 1))
+    wb_moves = wb_cfg.get("moves") or None
+    is_l2_relocation = wb_enabled and wb_level == 2 and bool(wb_moves)
+
+    def _exec_writeback(spec_for_wb: dict[str, Any]) -> tuple[dict[str, Any], Path]:
+        t_wb = time.perf_counter()
+        copy_before = bool(wb_cfg.get("copy_project_before_writeback", True))
+        if copy_before:
+            work_proj_dir = out_root / "project_work"
+            if work_proj_dir.exists():
+                shutil.rmtree(work_proj_dir)
+            shutil.copytree(project_src.parent, work_proj_dir)
+            target_eprj3 = work_proj_dir / project_src.name
+        else:
+            target_eprj3 = project_src
+
+        effective_skip_cli = bool(skip_cli_verify or wb_cfg.get("skip_cli_verify", False))
+        res = writeback_project(
+            target_eprj3,
+            spec_for_wb,
+            level=wb_level,
+            allow_ripup=bool(wb_cfg.get("allow_ripup", False)),
+            run_cli_verify=not effective_skip_cli,
+            component_moves=wb_moves,
+        )
+        _write_json_atomic(out_root / "writeback_result.json", res)
+        wb_note_parts = [f"status={res['status']}"]
+        fmt_v = res.get("format_validate")
+        drc_b = res.get("drc_before")
+        drc_a = res.get("drc_after")
+        if isinstance(fmt_v, dict):
+            wb_note_parts.append(f"format validate error={fmt_v.get('error_count', 0)}")
+        if isinstance(drc_b, dict) and isinstance(drc_a, dict):
+            wb_note_parts.append(f"无头 DRC {drc_b.get('violation_count', 0)} → {drc_a.get('violation_count', 0)}")
+        wb_note_parts.append("已生成 .bak 备份")
+        if wb_moves:
+            wb_note_parts.append(f"迁移器件 {len(wb_moves)} 个")
+        steps.append(
+            {
+                "step": f"writeback(L{wb_level})",
+                "ok": True,
+                "elapsed_s": round(time.perf_counter() - t_wb, 3),
+                "note": "，".join(wb_note_parts),
+            }
+        )
+        return res, target_eprj3
+
+    # For Level 2 component relocation, execute writeback first and re-extract/re-solve so
+    # the final delivered CAD shell, verify report, and SVG cutouts stay 100% aligned with the moved PCB!
+    writeback_res: dict[str, Any] | None = None
+    if is_l2_relocation:
+        writeback_res, relocated_eprj3 = _exec_writeback(shell_spec)
+        t0 = time.perf_counter()
+        board_features = extract_board_features(relocated_eprj3, envelope_box=envelope_box, override=ov)
+        _write_json_atomic(bf_path, board_features)
+        bf_sha = sha256_file(bf_path)
+        shell_spec = solve_enclosure(
+            board_features,
+            process=process,
+            goal=goal,
+            override=ov,
+            source_board_sha256=bf_sha,
+        )
+        _write_json_atomic(ss_path, shell_spec)
+        enc = shell_spec["enclosure"]
+        ts = shell_spec["tolerance_stackup"]
+        moved_names = ",".join(str(m.get("designator", "")) for m in (wb_moves or []))
+        steps.append(
+            {
+                "step": "re-sync(post-L2)",
+                "ok": True,
+                "elapsed_s": round(time.perf_counter() - t0, 3),
+                "note": f"重提取重求解迁移后 PCB（{moved_names}），外壳开孔与新焊盘位置 100% 对齐",
+            }
+        )
+
     # Step 3: Build CAD
     t0 = time.perf_counter()
     cad_manifest = build_enclosure_cad(
@@ -424,52 +511,9 @@ def run_engineering_case(
         }
     )
 
-    # Step 5: Optional Writeback
-    wb_cfg = cfg.get("writeback") or {}
-    writeback_res: dict[str, Any] | None = None
-    if wb_cfg.get("enabled", False):
-        t0 = time.perf_counter()
-        copy_before = bool(wb_cfg.get("copy_project_before_writeback", True))
-        if copy_before:
-            work_proj_dir = out_root / "project_work"
-            if work_proj_dir.exists():
-                shutil.rmtree(work_proj_dir)
-            shutil.copytree(project_src.parent, work_proj_dir)
-            target_eprj3 = work_proj_dir / project_src.name
-        else:
-            target_eprj3 = project_src
-
-        effective_skip_cli = bool(skip_cli_verify or wb_cfg.get("skip_cli_verify", False))
-        wb_level = int(wb_cfg.get("level", 1))
-        wb_moves = wb_cfg.get("moves") or None
-        writeback_res = writeback_project(
-            target_eprj3,
-            shell_spec,
-            level=wb_level,
-            allow_ripup=bool(wb_cfg.get("allow_ripup", False)),
-            run_cli_verify=not effective_skip_cli,
-            component_moves=wb_moves,
-        )
-        _write_json_atomic(out_root / "writeback_result.json", writeback_res)
-        wb_note_parts = [f"status={writeback_res['status']}"]
-        fmt_v = writeback_res.get("format_validate")
-        drc_b = writeback_res.get("drc_before")
-        drc_a = writeback_res.get("drc_after")
-        if isinstance(fmt_v, dict):
-            wb_note_parts.append(f"format validate error={fmt_v.get('error_count', 0)}")
-        if isinstance(drc_b, dict) and isinstance(drc_a, dict):
-            wb_note_parts.append(f"无头 DRC {drc_b.get('violation_count', 0)} → {drc_a.get('violation_count', 0)}")
-        wb_note_parts.append("已生成 .bak 备份")
-        if wb_moves:
-            wb_note_parts.append(f"迁移器件 {len(wb_moves)} 个")
-        steps.append(
-            {
-                "step": f"writeback(L{wb_level})",
-                "ok": True,
-                "elapsed_s": round(time.perf_counter() - t0, 3),
-                "note": "，".join(wb_note_parts),
-            }
-        )
+    # Step 5: Optional Level 1 Writeback (post-verify)
+    if wb_enabled and not is_l2_relocation:
+        writeback_res, _ = _exec_writeback(shell_spec)
 
     vol_delta_pct: float | None = None
     if baseline_spec is not None:
@@ -523,10 +567,18 @@ def run_engineering_case(
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    # Step 5b: Multi-process Pareto exploration & deterministic veto log
+    # Step 5b: Multi-process Pareto exploration & deterministic veto log (always include active case goal)
+    has_heat = bool((ov or {}).get("thermal", {}).get("power_sources")) or any(
+        bool(c.get("is_heat_source") and c.get("thermal")) for c in board_features.get("components", [])
+    )
+    explore_goals = ["standard", "compact", "thermal_coupled"] if has_heat else ["standard", "compact"]
+    if goal not in explore_goals:
+        explore_goals.append(goal)
+
     pareto_report = explore_pareto_candidates(
         board_features,
         override=ov,
+        goals=explore_goals,
         source_board_sha256=bf_sha,
     )
     _write_json_atomic(out_root / "pareto_report.json", pareto_report)

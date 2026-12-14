@@ -18,10 +18,10 @@
   "e09_max_diff_mm": 0.0,
   "rules_summary": {
     "total_rules": 29,
-    "passed": 19,
+    "passed": 20,
     "failed": 0,
     "undetermined": 0,
-    "na": 10,
+    "na": 9,
     "blocker_failures": 0,
     "error_failures": 0,
     "warning_count": 0
@@ -35,7 +35,7 @@
     {
       "step": "extract",
       "ok": true,
-      "elapsed_s": 0.022,
+      "elapsed_s": 0.027,
       "note": "板框 75.00×50.00 mm，6 器件，4 安装孔，2 连接器"
     },
     {
@@ -47,29 +47,35 @@
     {
       "step": "solve(3d_print_nylon/flange_mount)",
       "ok": true,
-      "elapsed_s": 0.016,
+      "elapsed_s": 0.018,
       "note": "外廓 79.50×54.50×17.60 mm，C01 WC=0.825 / RSS=0.657 mm"
+    },
+    {
+      "step": "writeback(L2)",
+      "ok": true,
+      "elapsed_s": 48.637,
+      "note": "status=committed，format validate error=0，无头 DRC 0 → 0，已生成 .bak 备份，迁移器件 1 个"
+    },
+    {
+      "step": "re-sync(post-L2)",
+      "ok": true,
+      "elapsed_s": 0.04,
+      "note": "重提取重求解迁移后 PCB（J2），外壳开孔与新焊盘位置 100% 对齐"
     },
     {
       "step": "build-cad",
       "ok": true,
-      "elapsed_s": 4.912,
+      "elapsed_s": 2.949,
       "note": "生成 6 个独立 CAD 工件（单件 STL + 装配 STEP）"
     },
     {
       "step": "verify",
       "ok": true,
-      "elapsed_s": 2.298,
+      "elapsed_s": 1.586,
       "note": "status=passed，C03=0.000000 mm³，E09 max_diff=0.0000 mm，fail=0"
-    },
-    {
-      "step": "writeback(L2)",
-      "ok": true,
-      "elapsed_s": 49.975,
-      "note": "status=committed，format validate error=0，无头 DRC 0 → 0，已生成 .bak 备份，迁移器件 1 个"
     }
   ],
-  "generated_at": "2026-12-13T10:12:43.845175+00:00",
+  "generated_at": "2026-12-14T01:25:01.569001+00:00",
   "svg_drawings": [
     "enclosure_orthographic_section.svg",
     "tolerance_and_pareto.svg"

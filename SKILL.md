@@ -70,7 +70,7 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 
 ## 2. 确定性流水线操作与参数归属（CLI ↔ MCP 映射）
 
-> **实现进度声明**：当前处于 **P9.2（工业级 3D 精修 + 动态热模型 + Pareto 多方案探索器 + Level 1 精细禁布回写已落地）**。`extract / solve / explore / build-cad / verify / writeback / doctor / run-case` 离线 CLI 与 **8 个**标准 MCP 工具（`src/mcp/server.py`，基于官方 MCP Python SDK 2.x `MCPServer`，stdio 传输）均已实现并通过自动化测试。
+> **实现进度声明**：当前处于 **P9.4（工业级 3D 精修 + 动态热模型/4 维 Pareto 探索器 + 三大真板 `.eprj3` 真机 DRC `0 → 0` `committed` + `--live-cli/--pcba-step` 真机 STEP 衔接 + 自动矢量 SVG 工程制图均已落地）**。`extract / solve / explore / build-cad / verify / writeback / doctor / run-case` 离线 CLI 与 **8 个**标准 MCP 工具（`src/mcp/server.py`，基于官方 MCP Python SDK 2.x `MCPServer`，stdio 传输）均已实现并通过全量自动化测试。
 >
 > **启动 MCP Server**：`mecheda-mcp`（或 `mecheda mcp` / `python -m mecheda.mcp.server`）。宿主配置示例见 [`docs/mcp_config.example.json`](docs/mcp_config.example.json)。
 >
@@ -78,13 +78,13 @@ connectors:                            # 解决 WARN_AMBIGUOUS_CONNECTOR 歧义
 
 | 阶段 | 离线确定性 CLI 命令（含开关归属） | MCP 工具名 | 核心职责 |
 | :--- | :--- | :--- | :--- |
-| 1. 提取 | `mecheda extract <proj.eprj3> --out board_features.json [--envelope-box] [--override case_override.yaml] [--json]` | `mecheda_extract` | 调用 `lceda-pro` 提取板框/孔/多源 3D 框/连接器/布线状态；将 `geometry_mode`（`exact` 或 `envelope_box`）与输入 `.eprj3` SHA-256 写入 `board_features.json` |
+| 1. 提取 | `mecheda extract <proj.eprj3> --out board_features.json [--envelope-box] [--override case_override.yaml] [--live-cli] [--export-step <pcba.step>] [--json]` | `mecheda_extract` | 离线解析多文档 `.epcb2` 或经 `--live-cli` 联动本机 `lceda-pro` 提取实时器件属性、初始 DRC 与 3D STEP 包围盒（升级 `height_source="step_bbox"`）；将 `geometry_mode` 与 `.eprj3` SHA-256 写入 `board_features.json` |
 | 2. 求解 | `mecheda solve board_features.json --process <proc> [--goal <goal>] [--override case_override.yaml] --out shell_spec.json [--json]` | `mecheda_solve` | 加载 `docs/constraints_v1.json` 与 `docs/04_sw_preferences.md`，确定性计算分基准公差链（Worst-Case & RSS，`delta_float` 永不入根号）、热阻网络（含 `mm -> m` 换算）与工艺门禁 |
-| 3. 建模 | `mecheda build-cad board_features.json shell_spec.json --out-dir <dir> [--json]` | `mecheda_build_cad` | 以 `pcb_bbox_center + pcb_bottom_face_z0` 坐标系由 `build123d` 生成壳体并输出工艺匹配交付物与 `run_manifest.json`（含 SHA-256） |
+| 3. 建模 | `mecheda build-cad board_features.json shell_spec.json --out-dir <dir> [--pcba-step <pcba.step>] [--json]` | `mecheda_build_cad` | 以 `pcb_bbox_center + pcb_bottom_face_z0` 坐标系由 `build123d` 生成壳体并输出工艺匹配交付物与 `run_manifest.json`（含 SHA-256）；可选 `--pcba-step` 将真机导出 PCBA STEP 自动居中对齐装入 `assembly_check.step` |
 | 4. 校验 | `mecheda verify <dir>/run_manifest.json board_features.json shell_spec.json --out rule_check_report.json [--json]` | `mecheda_verify` | 校验产物 SHA-256 血缘一致，计算精确 B-rep 三维布尔干涉体积、STL 单实体水密检查（`A17`）与三方自洽校验（`E09`） |
-| 5. 回写 | `mecheda writeback <proj.eprj3> shell_spec.json --level <1\|2> [--allow-ripup] [--moves <json>] [--skip-cli-verify] [--json]` | `mecheda_writeback` | 校验 `shell_spec` 与工程血缘一致 → 非破坏性备份（首次 `.bak`、后续带时间戳）→ Level 1 写 `REGION` + 数值 `HEIGHT RULE` + `RULE_SELECTOR`，Level 2 执行器件迁移与局部拆线 → 校验 `format validate` + `drc_before/after` 差分（`--skip-cli-verify` 仅作离线盘面模式且状态标 `committed_unverified`） |
+| 5. 回写 | `mecheda writeback <proj.eprj3> shell_spec.json --level <1\|2> [--allow-ripup] [--moves <json>] [--skip-cli-verify] [--json]` | `mecheda_writeback` | 校验 `shell_spec` 与工程血缘一致 → 非破坏性备份（首次 `.bak`、后续带时间戳）→ Level 1 写 `REGION` + 数值 `HEIGHT RULE` + `RULE_SELECTOR` + 螺丝柱防压碎禁布环 + 导热凸台局部限高，Level 2 执行器件迁移与局部拆线 → 校验 `format validate` + `drc_before/after` 差分（`--skip-cli-verify` 仅作离线盘面模式且状态标 `committed_unverified`） |
 | 0. 诊断 | `mecheda doctor [--json]` | `mecheda_doctor` | 检查 Python、build123d/OCP、`lceda-pro` 版本与就绪状态 |
-| 6. 一键案例 | `mecheda run-case examples/<case>/case.yaml --out-dir <dir> [--evidence-dir <dir>] [--skip-cli-verify] [--json]` | `mecheda_run_case` | 按 `case.yaml` 串联 1–5 全流程，输出 `report.md` 验收报告与 `case_summary.json` |
+| 6. 一键案例 | `mecheda run-case examples/<case>/case.yaml --out-dir <dir> [--evidence-dir <dir>] [--skip-cli-verify] [--json]` | `mecheda_run_case` | 按 `case.yaml` 串联 1–5 全流程（含 Level 2 迁移后重提取重求解闭环），自动产出 `report.md`、`case_summary.json` 及 2 张纯矢量工程图 `assets/{enclosure_orthographic_section,tolerance_and_pareto}.svg` |
 | 7. 多方案探索 | `mecheda explore board_features.json --out pareto_report.json [--override case_override.yaml] [--markdown pareto.md] [--verify-cad] [--json]` | `mecheda_explore_pareto` | 遍历 4 工艺 × 目标档位，输出确定性 AI 否决修正台账（`veto_log`）与 4 维 Pareto 非支配前沿（体积/结温/公差/成本；默认快速解析筛选，`--verify-cad` 开启全量 B-rep 建模与 29 条规则实测） |
 
 ---
